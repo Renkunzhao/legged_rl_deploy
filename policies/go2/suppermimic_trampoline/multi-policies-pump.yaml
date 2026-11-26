@@ -1,0 +1,47 @@
+# =============================================================================
+# Go2 L1 Trampoline Pump 28.8 V Multi-Policy Config (Stand + 5 B=2/B=3 Double Front/Back Flips)
+# Transitions ordered 2-modifier -> 1-modifier -> 0-modifier to avoid shadowing.
+# Return to 'stand' from any flip with 'start'; 'SELECT' returns to FixStand.
+# =============================================================================
+
+llc_config_file: src/unitree_lowlevel/config/go2.yaml
+ll_dt: 0.002
+clip_final_tau: false
+enable_torque_clip: false
+
+fsm:
+  default: stand
+  policies:
+    stand:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/00_stand_hold_pump.yaml
+      transitions:
+        33_pump_double_front_b2_z0850: R1 + up
+        35_pump_double_back_b2_z0850: R1 + down
+        37_pump_double_back_b2_z0950: R2 + down
+        34_pump_double_front_b3_z0950: up
+        36_pump_double_back_b2_z0900: down
+
+    33_pump_double_front_b2_z0850:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/33_pump_double_front_b2_z0850.yaml
+      transitions:
+        stand: start
+
+    35_pump_double_back_b2_z0850:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/35_pump_double_back_b2_z0850.yaml
+      transitions:
+        stand: start
+
+    37_pump_double_back_b2_z0950:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/37_pump_double_back_b2_z0950.yaml
+      transitions:
+        stand: start
+
+    34_pump_double_front_b3_z0950:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/34_pump_double_front_b3_z0950.yaml
+      transitions:
+        stand: start
+
+    36_pump_double_back_b2_z0900:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/36_pump_double_back_b2_z0900.yaml
+      transitions:
+        stand: start

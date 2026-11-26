@@ -1,0 +1,191 @@
+# =============================================================================
+# Go2 L1 Trampoline Combined 28.8 V Hardware-Envelope FSM (Stand + 24 Stock + 5 Pump Flips)
+# Transitions ordered 2-modifier -> 1-modifier -> 0-modifier to avoid shadowing.
+# Return to 'stand' from any flip with 'start'; 'SELECT' returns to FixStand.
+# =============================================================================
+
+llc_config_file: src/unitree_lowlevel/config/go2.yaml
+ll_dt: 0.002
+clip_final_tau: false
+enable_torque_clip: false
+
+fsm:
+  default: stand
+  policies:
+    stand:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/00_stand_hold.yaml
+      transitions:
+        33_pump_double_front_b2_z0850: L1 + R1 + up
+        35_pump_double_back_b2_z0850: L1 + R1 + down
+        37_pump_double_back_b2_z0950: L1 + R2 + down
+        17_double_roll_left_z0600: L1 + R1 + left
+        18_double_roll_left_z0650: L1 + F1 + left
+        20_double_roll_left_z0750: L1 + R2 + left
+        21_double_roll_right_z0600: L1 + R1 + right
+        22_double_roll_right_z0650: L1 + F1 + right
+        24_double_roll_right_z0750: L1 + R2 + right
+        34_pump_double_front_b3_z0950: L1 + up
+        36_pump_double_back_b2_z0900: L1 + down
+        19_double_roll_left_z0700: L1 + left
+        23_double_roll_right_z0700: L1 + right
+        01_single_front_z0550: R1 + up
+        03_single_front_z0650: R2 + up
+        04_single_back_z0550: R1 + down
+        06_single_back_z0650: R2 + down
+        07_single_roll_left_z0450: F1 + left
+        08_single_roll_left_z0500: R1 + left
+        10_single_roll_left_z0600: R2 + left
+        11_single_roll_left_z0650: F2 + left
+        12_single_roll_right_z0450: F1 + right
+        13_single_roll_right_z0500: R1 + right
+        15_single_roll_right_z0600: R2 + right
+        16_single_roll_right_z0650: F2 + right
+        02_single_front_z0600: up
+        05_single_back_z0600: down
+        09_single_roll_left_z0550: left
+        14_single_roll_right_z0550: right
+
+    33_pump_double_front_b2_z0850:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/33_pump_double_front_b2_z0850.yaml
+      transitions:
+        stand: start
+
+    35_pump_double_back_b2_z0850:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/35_pump_double_back_b2_z0850.yaml
+      transitions:
+        stand: start
+
+    37_pump_double_back_b2_z0950:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/37_pump_double_back_b2_z0950.yaml
+      transitions:
+        stand: start
+
+    17_double_roll_left_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/17_double_roll_left_z0600.yaml
+      transitions:
+        stand: start
+
+    18_double_roll_left_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/18_double_roll_left_z0650.yaml
+      transitions:
+        stand: start
+
+    20_double_roll_left_z0750:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/20_double_roll_left_z0750.yaml
+      transitions:
+        stand: start
+
+    21_double_roll_right_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/21_double_roll_right_z0600.yaml
+      transitions:
+        stand: start
+
+    22_double_roll_right_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/22_double_roll_right_z0650.yaml
+      transitions:
+        stand: start
+
+    24_double_roll_right_z0750:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/24_double_roll_right_z0750.yaml
+      transitions:
+        stand: start
+
+    34_pump_double_front_b3_z0950:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/34_pump_double_front_b3_z0950.yaml
+      transitions:
+        stand: start
+
+    36_pump_double_back_b2_z0900:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/36_pump_double_back_b2_z0900.yaml
+      transitions:
+        stand: start
+
+    19_double_roll_left_z0700:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/19_double_roll_left_z0700.yaml
+      transitions:
+        stand: start
+
+    23_double_roll_right_z0700:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/23_double_roll_right_z0700.yaml
+      transitions:
+        stand: start
+
+    01_single_front_z0550:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/01_single_front_z0550.yaml
+      transitions:
+        stand: start
+
+    03_single_front_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/03_single_front_z0650.yaml
+      transitions:
+        stand: start
+
+    04_single_back_z0550:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/04_single_back_z0550.yaml
+      transitions:
+        stand: start
+
+    06_single_back_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/06_single_back_z0650.yaml
+      transitions:
+        stand: start
+
+    07_single_roll_left_z0450:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/07_single_roll_left_z0450.yaml
+      transitions:
+        stand: start
+
+    08_single_roll_left_z0500:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/08_single_roll_left_z0500.yaml
+      transitions:
+        stand: start
+
+    10_single_roll_left_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/10_single_roll_left_z0600.yaml
+      transitions:
+        stand: start
+
+    11_single_roll_left_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/11_single_roll_left_z0650.yaml
+      transitions:
+        stand: start
+
+    12_single_roll_right_z0450:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/12_single_roll_right_z0450.yaml
+      transitions:
+        stand: start
+
+    13_single_roll_right_z0500:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/13_single_roll_right_z0500.yaml
+      transitions:
+        stand: start
+
+    15_single_roll_right_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/15_single_roll_right_z0600.yaml
+      transitions:
+        stand: start
+
+    16_single_roll_right_z0650:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/16_single_roll_right_z0650.yaml
+      transitions:
+        stand: start
+
+    02_single_front_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/02_single_front_z0600.yaml
+      transitions:
+        stand: start
+
+    05_single_back_z0600:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/05_single_back_z0600.yaml
+      transitions:
+        stand: start
+
+    09_single_roll_left_z0550:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/09_single_roll_left_z0550.yaml
+      transitions:
+        stand: start
+
+    14_single_roll_right_z0550:
+      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/14_single_roll_right_z0550.yaml
+      transitions:
+        stand: start
