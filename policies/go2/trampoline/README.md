@@ -17,6 +17,7 @@
   `fba3050` 于 2026-09-02 加入）。**16.45 kg 是硬件记录，16.514412 kg 是该修订的
   模型显式质量**，两者相差 0.064412 kg（约硬件的 0.392%）。仓库没有称重照片、
   日期、秤精度、电池/负载清单，因此只能表述为“源码记载的硬件重量”。
+- 弹簧床直径 420cm（算弹簧），386cm（实际可踩），一圈72根弹簧，高 85cm
 - 训练资产的诊断场景（`scene_trampoline_training.xml` / `go2_training_trampoline.xml`，
   显式体质量求和 **15.206408 kg**）已于 2026-11-11 随 implicit-PD 实验一起移除。
   它曾用于说明训练资产比硬件记录轻约 1.244 kg（7.56%）：那是“训练资产对齐”而不是
@@ -53,8 +54,34 @@ source install/setup.bash
 source src/unitree_lowlevel/scripts/setup.sh lo jazzy
 ros2 run unitree_mujoco unitree_mujoco \
   --config "$PWD/src/unitree_mujoco/simulate/config/go2.yaml" \
-  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_trampoline.yaml"
+  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_trampoline.yaml" \
+  -s scene_trampoline_ring72_r193.xml
+
+source src/unitree_lowlevel/scripts/setup.sh lo jazzy
+ros2 run unitree_mujoco unitree_mujoco \
+  --config "$PWD/src/unitree_mujoco/simulate/config/go2.yaml" \
+  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_trampoline.yaml" \
+  -s scene_trampoline_l1.xml
+
+source src/unitree_lowlevel/scripts/setup.sh lo jazzy
+ros2 run unitree_mujoco unitree_mujoco \
+  --config "$PWD/src/unitree_mujoco/simulate/config/go2.yaml" \
+  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_trampoline.yaml" \
+  -s scene_trampoline_l2.xml
+
+# L2 细网格（61 节点折中）：把 -s 换成 scene_trampoline_l2_r3_rim24.xml
+# L2 细网格（73 节点）：把 -s 换成 scene_trampoline_l2_r3.xml
 ```
+
+> **足端接触与预紧 L1 / L2 场景参数提示（2026-11-26 已同步 XML）**：
+> - **足端接触规则（2026-11-26 已定并同步 XML）**：L1/L2 四足碰撞体（仅足端 `FL`/`FR`/`RL`/`RR`，`priority="1"`，机身与腿维持默认 `0.02 s`）统一采用 `timeconst = 0.01 s`（`solref="0.01 1"` + 高阻抗 `solimp="0.9 0.99 0.001 0.5 2"`），后续若仍出现任何穿床需立即报告（尤其关注 73 节点 L2 `r3_rim36` 外圈三角）。部署侧 `go2_l1_trampoline.xml` 与训练侧镜像 `go2_l1_trampoline_deploy.xml` 现均已同步为四足 `solref="0.01 1"`（基座 `go2.xml` 与 `go2_trampoline_deploy.xml` 保留默认 `0.02 s` 以兼容冻结 `PPO01` 合约）。
+> - **L2 选型定案（2026-11-26 已定）**：L2 正式使用**单向 `cable` + 高阻抗**（取代双向 `<edge equality>`）；**训练先不带 L2**（专注 L1），**部署端同时保留 43 / 61 / 73 三套 L2 场景**供跨拓扑测试与可视化对照（参数暂均为 `1000/100/6/96`，属`建议值，未经用户确认`）。本机 `MuJoCo 4.0.0`（`2000` 步 `PGS/Elliptic/ImplicitFast/dt=2 ms`）均稳超实时：
+> - `scene_trampoline_l1.xml`（配 `go2_l1_trampoline.xml` + `trampoline_bed_l1_p72_r193.xml`）：单中心自由节点 + 72 根径向弹簧，暂定名义参数 `k_s=1450 N/m`、`T0=100 N`、`m_eff=1.0 kg`、`c_z=20 N·s/m`（`建议值，未经用户确认`），每步 `440.8 µs`（**`4.54×`** 实时）。
+> - `scene_trampoline_l2.xml`（43 节点，`r2_rim24` + `trampoline_bed_l2_r2_rim24_cable.xml`）：`24` 根等效外圈弹簧 + `102` 根单向 `cable` + `129` 条 `<fixed>` 阻尼腱，每步 `816.4 µs`（**`2.45×`** 实时）。
+> - `scene_trampoline_l2_r3_rim24.xml`（61 节点，`r3_rim24` + `trampoline_bed_l2_r3_rim24_cable.xml`，2026-11-26 新增）：`24` 根等效外圈弹簧 + `156` 根单向 `cable` + `183` 条 `<fixed>` 阻尼腱，每步 `811.8 µs`（**`2.46×`** 实时）。
+> - `scene_trampoline_l2_r3.xml`（73 节点，`r3_rim36` + `trampoline_bed_l2_r3_rim36_cable.xml`）：`36` 根等效外圈弹簧 + `180` 根单向 `cable` + `219` 条 `<fixed>` 阻尼腱，每步 `844.8 µs`（**`2.37×`** 实时）。
+> - **全回弹谱注记（2026-11-26 已定规则）**：筛床与测试不按回弹率排除高/低或 `< 0.75` 更闷的床（改为按 `e@1m` 标注并按需选档：`mat_damping = 120–220` 对应更闷 `0.62–0.75`，`96` 对应低恢复 `~0.77`，`5–20` 对应高回弹 `0.90–0.94`）。当前部署包内 L2 XML 仅含 `mat_damping = 96` 一档（`建议值，未经用户确认`），高/更闷回弹测试床待后续按需导出补充。
+> - 以上 L1 / L2 场景均未用于当前默认权重训练，且切换 `l1 -> l2` 会同时包含“单节点 → 多节点拓扑”与“1450 → 1000 N/m”两组差异；sim2sim 结果仅供跨域诊断，不证明真机安全。
 
 另开终端启动策略：
 
