@@ -17,17 +17,16 @@ source install/setup.bash
 ROS_DOMAIN_ID=83 bash src/legged_rl_deploy/policies/go2/trampoline/eval/run_trampoline_sim2sim.sh \
   --output results/trampoline/run01 \
   --sim-config src/unitree_mujoco/simulate/config/go2.yaml \
-  --sim-eval src/unitree_mujoco/simulate/config/eval_trampoline.yaml \
+  --sim-eval src/unitree_mujoco/simulate/config/eval_go2.yaml \
+  --bed l2_r3 \
   -- --trials 3 --full-chain --require-energy-height
 ```
 
 `--output` 必须是新目录。启动器绑定 loopback，禁用实体手柄，启动仿真及
 `evaluation_mode:=true` 控制器，结束时清理自己启动的进程。使用一个空闲的非零 ROS domain。
-`--sim-config`、`--sim-eval` 和 `--policy-config`（放在 `--` 前）可指定对照配置。
+`--sim-config`、`--sim-eval`、`--bed`（默认随 `eval_go2.yaml` 取 `l2_r3` 73 节点 L2 网，可覆盖 `l1`/`l2_43`/`l2_61`/`3x3`/`ground`）、`--boost` 和 `--policy-config`（放在 `--` 前）可指定对照配置。
 
-**推荐基线**是 `--config config/go2.yaml --eval config/eval_trampoline.yaml` → `scene_trampoline.xml` + `go2.xml`：
-2 ms、PGS、`implicitfast`，机器人模型显式质量 16.514412 kg（源码记录的硬件重量
-16.45 kg），显式 `<motor>` PD。`ll_dt: 0.005` 只是低层命令周期，不是物理步长。
+**统一标准**：`--config config/go2.yaml --eval config/eval_go2.yaml` 默认选中 73 节点 L2 网（唯一场景模板 `scene_trampoline.xml` 内存注入 `beds/l2_r3_rim36_cable.xml` + `go2_trampoline.xml`，`boost: false`）；传统 3×3 2 ms 基线通过 `--bed 3x3`（`scene_trampoline.xml` 内存切回 `go2.xml` + `beds/disc3_3x3.xml`，模型显式质量 16.514412 kg，源码记录硬件重量 16.45 kg）切换。`ll_dt: 0.005` 只是低层命令周期，不是物理步长。
 
 ### 已移除的诊断：执行器力矩旁路与 implicit PD
 

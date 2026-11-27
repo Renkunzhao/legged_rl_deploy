@@ -2,6 +2,7 @@ thirdparty/
 .venv/
 __pycache__/
 *.onnx
+*.export.json
 
 # ROS 2 rosbag2（默认 sqlite3 存储）
 rosbag2_*/
@@ -15,3 +16,5 @@ rosbag2_*/
 # ROS 1 旧格式
 *.bag
 *.bag.active
+
+suppermimic/

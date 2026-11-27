@@ -6,9 +6,10 @@ via C++ `legged_rl_deploy_node` + `unitree_mujoco` over isolated CycloneDDS loop
   - Maps WAIT_COMMAND=[0,0,0,1,0,0,0,0,0,0] (KEY_A=0) and
     MAX_HOP_COMMAND=[0,0,0,0,1,0,0,0,0,0] (KEY_A=1) through `joystick_buttons`.
   - Records full 500 Hz `/lowstate` telemetry (torques, joint velocities, joint limit
-    penetration, `/lowstate.power_a`, reconstructed 4Q bus current under both calibrated
-    `go2.yaml` 85 A hardware constants and `max_hop` v3 training constants).
-  - Parses `simulator.log` for `DC bus over-current TRIP` events and records 1280x720@50fps
+    penetration, `/lowstate.power_v`, `/lowstate.power_a`, reconstructed 4Q bus current under both calibrated
+    `go2.yaml` 85 A + 0.036 Ohm hardware constants and `max_hop` v3 training constants).
+  - Drives `eval_go2.yaml` (default `l2_r3` unboosted) with `--bed` / `--boost` overrides,
+    parses `simulator.log` for `DC bus over-current TRIP` events, and records 1280x720@50fps
     showcase MP4 videos via `unitree_mujoco --record-video`.
 """
 
@@ -51,7 +52,7 @@ THIGH_IDX = np.array([1, 4, 7, 10], dtype=int)
 CALF_IDX = np.array([2, 5, 8, 11], dtype=int)
 HIP_THIGH_IDX = np.array([0, 1, 3, 4, 6, 7, 9, 10], dtype=int)
 
-# Joint mechanical ranges from go2.xml / go2_l1_trampoline.xml (hw order FR, FL, RR, RL).
+# Joint mechanical ranges from go2.xml / go2_trampoline.xml (hw order FR, FL, RR, RL).
 Q_LOW_HW = np.array(
   [
     -1.0472, -1.5708, -2.7227,  # FR
@@ -86,6 +87,7 @@ def compute_bus_current_a(
   idle_w: float,
   eta_drive: float,
   eta_regen: float,
+  r_batt: float = 0.0,
 ) -> float:
   """Signed 4-quadrant battery bus current (+discharge, -charge) from 12-DoF (tau, dq)."""
   p_mech = tau * dq
@@ -94,7 +96,13 @@ def compute_bus_current_a(
   p_drive = np.maximum(p_mech, 0.0) / eta_drive
   p_regen = np.minimum(p_mech, 0.0) * eta_regen
   p_net = idle_w + float(np.sum(p_drive + p_regen + p_cu))
-  return p_net / bus_v
+  if r_batt <= 0.0:
+    return p_net / max(1.0, bus_v)
+  disc = bus_v * bus_v - 4.0 * r_batt * p_net
+  if disc >= 0.0:
+    return (bus_v - math.sqrt(disc)) / (2.0 * r_batt)
+  v_eff = max(1.0, 0.5 * bus_v)
+  return p_net / v_eff
 
 
 def lr_mirror_diff_hw(vec: np.ndarray) -> np.ndarray:
@@ -291,6 +299,8 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.limit_pen_max = 0.0
       self.limit_pen_by_joint = np.zeros(MOTOR_COUNT, dtype=float)
       self.limit_violated_samples = 0
+      self.power_v_max = float("-inf")
+      self.power_v_min = float("inf")
       self.power_a_max = float("-inf")
       self.power_a_min = float("inf")
       self.ibus_hw_max = float("-inf")
@@ -312,6 +322,8 @@ def run_ros_session(args: argparse.Namespace) -> int:
         "max_vel_calf_rad_s": round(float(self.dq_peak[CALF_IDX].max()), 2) if self.low_samples else None,
         "max_joint_limit_penetration_rad": round(float(self.limit_pen_max), 4) if self.low_samples else None,
         "limit_violation_rate": round(self.limit_violated_samples / n, 5) if self.low_samples else None,
+        "lowstate_power_v_min": round(float(self.power_v_min), 3) if self.low_samples else None,
+        "lowstate_power_v_max": round(float(self.power_v_max), 3) if self.low_samples else None,
         "lowstate_power_a_max": round(float(self.power_a_max), 2) if self.low_samples else None,
         "lowstate_power_a_min": round(float(self.power_a_min), 2) if self.low_samples else None,
         "ibus_hw85_max_a": round(float(self.ibus_hw_max), 2) if self.low_samples else None,
@@ -344,12 +356,15 @@ def run_ros_session(args: argparse.Namespace) -> int:
       if max_pen > 1.0e-4:
         self.limit_violated_samples += 1
 
+      pv = float(msg.power_v)
+      self.power_v_max = max(self.power_v_max, pv)
+      self.power_v_min = min(self.power_v_min, pv)
       pa = float(msg.power_a)
       self.power_a_max = max(self.power_a_max, pa)
       self.power_a_min = min(self.power_a_min, pa)
 
       i_hw = compute_bus_current_a(
-        tau, dq, bus_v=28.8, r_eq=0.2290, idle_w=45.0, eta_drive=1.0, eta_regen=1.0
+        tau, dq, bus_v=28.8, r_eq=0.2290, idle_w=45.0, eta_drive=1.0, eta_regen=1.0, r_batt=0.036
       )
       i_tr = compute_bus_current_a(
         tau, dq, bus_v=28.8, r_eq=0.2774, idle_w=21.0, eta_drive=0.85, eta_regen=0.85
@@ -385,6 +400,7 @@ def run_ros_session(args: argparse.Namespace) -> int:
         "tau_est": [float(m.tau_est) for m in low.motor_state[:12]],
         "foot_force": [int(x) for x in low.foot_force],
         "foot_pos_b": [float(x) for x in msg.foot_position_body],
+        "power_v": float(low.power_v),
         "power_a": float(low.power_a),
         "keys": int(self.command.keys),
         "phase": self.phase,
@@ -614,6 +630,7 @@ def _run_one_stack(
   args: argparse.Namespace,
   trials: int,
   video_path: Path | None = None,
+  extra_sim_args: list[str] | None = None,
 ) -> dict[str, Any]:
   sub_out = out_root / name
   sub_out.mkdir(parents=True, exist_ok=True)
@@ -638,6 +655,7 @@ def _run_one_stack(
       "45.0",
       "--no-viewer",
       "--no-joystick",
+      *(extra_sim_args or []),
     ]
     if video_path is not None:
       video_path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,6 +736,7 @@ def _run_one_stack(
   summary["bus_trip_events"] = trip_events
   summary["bus_tripped_any"] = bool(trip_events)
   summary["sim_eval"] = str(sim_eval)
+  summary["extra_sim_args"] = list(extra_sim_args or [])
   summary["policy_rel"] = policy_rel
   if video_path is not None:
     summary["video_path"] = str(video_path)
@@ -743,7 +762,13 @@ def main() -> None:
     help="Orchestrate C++ unitree_mujoco + legged_rl_deploy_node automatically.",
   )
   p.add_argument("--name", type=str, default="single_run")
-  p.add_argument("--sim-eval", type=Path, default=None)
+  p.add_argument(
+    "--sim-eval",
+    type=Path,
+    default=WS_DIR / "src/unitree_mujoco/simulate/config/eval_go2.yaml",
+  )
+  p.add_argument("--bed", type=str, default="l2_r3")
+  p.add_argument("--boost", action="store_true", default=False)
   p.add_argument("--policy-rel", type=str, default=None)
   p.add_argument("--surface-kind", choices=("ground", "bed"), default="bed")
   p.add_argument("--trials", type=positive_int, default=3)
@@ -766,16 +791,19 @@ def main() -> None:
   out_root = args.output.resolve()
   out_root.mkdir(parents=True, exist_ok=True)
   env = _ros_loopback_env(args.domain_id)
-  cfg_dir = WS_DIR / "src/unitree_mujoco/simulate/config"
-  ovl_dir = out_root / "overlays"
   vid_dir = out_root / "videos"
   pol_ground = "src/legged_rl_deploy/policies/go2/trampoline/config_max_hop_ground_v3.yaml"
   pol_l1 = "src/legged_rl_deploy/policies/go2/trampoline/config_max_hop_l1_v3.yaml"
 
   if args.run_mode == "single":
-    if args.sim_eval is None or args.policy_rel is None:
-      raise SystemExit("--run-mode single requires --sim-eval and --policy-rel")
+    if args.policy_rel is None:
+      raise SystemExit("--run-mode single requires --policy-rel")
     vpath = (vid_dir / f"{args.name}.mp4") if args.record_videos else None
+    single_sim_args: list[str] = []
+    if args.bed:
+      single_sim_args.extend(["--bed", args.bed])
+    if args.boost:
+      single_sim_args.append("--boost")
     res = _run_one_stack(
       name=args.name,
       sim_eval=args.sim_eval,
@@ -786,37 +814,40 @@ def main() -> None:
       args=args,
       trials=1 if args.record_videos else args.trials,
       video_path=vpath,
+      extra_sim_args=single_sim_args,
     )
     print(json.dumps(res, indent=2))
     return
 
+  boost_args = ["--boost"] if args.boost else []
   specs_strict = [
-    ("strict85a_ground_v3", cfg_dir / "eval_go2_ground.yaml", pol_ground, "ground"),
-    ("strict85a_l1_v3", cfg_dir / "eval_go2_l1.yaml", pol_l1, "bed"),
-    ("strict85a_l2_43_v3", cfg_dir / "eval_go2_l2.yaml", pol_l1, "bed"),
-    ("strict85a_l2_61_v3", ovl_dir / "eval_go2_l2_61_strict.yaml", pol_l1, "bed"),
-    ("strict85a_l2_73_v3", cfg_dir / "eval_go2_l2_r3.yaml", pol_l1, "bed"),
+    ("strict85a_ground_v3", "ground", pol_ground, "ground", ["--bed", "ground", *boost_args]),
+    ("strict85a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args]),
+    ("strict85a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args]),
+    ("strict85a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args]),
+    ("strict85a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args]),
   ]
+  clamp100_flags = ["--motor-bus-limit-action", "clamp", "--motor-bus-current-limit", "100.0"]
   specs_clamp = [
-    ("clamp100a_ground_v3", ovl_dir / "eval_go2_ground_clamp100a.yaml", pol_ground, "ground"),
-    ("clamp100a_l1_v3", ovl_dir / "eval_go2_l1_clamp100a.yaml", pol_l1, "bed"),
-    ("clamp100a_l2_43_v3", ovl_dir / "eval_go2_l2_43_clamp100a.yaml", pol_l1, "bed"),
-    ("clamp100a_l2_61_v3", ovl_dir / "eval_go2_l2_61_clamp100a.yaml", pol_l1, "bed"),
-    ("clamp100a_l2_73_v3", ovl_dir / "eval_go2_l2_73_clamp100a.yaml", pol_l1, "bed"),
+    ("clamp100a_ground_v3", "ground", pol_ground, "ground", ["--bed", "ground", *boost_args, *clamp100_flags]),
+    ("clamp100a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args, *clamp100_flags]),
+    ("clamp100a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args, *clamp100_flags]),
+    ("clamp100a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args, *clamp100_flags]),
+    ("clamp100a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args, *clamp100_flags]),
   ]
 
-  specs: list[tuple[str, Path, str, str]] = []
+  specs: list[tuple[str, str, str, str, list[str]]] = []
   if args.run_mode in ("strict85a", "both"):
     specs.extend(specs_strict)
   if args.run_mode in ("clamp100a", "both"):
     specs.extend(specs_clamp)
 
   results: list[dict[str, Any]] = []
-  for name, sim_eval, pol_rel, skind in specs:
-    print(f"\n[CPP MAX_HOP] {name} (trials={args.trials}, eval={sim_eval.name}) ...", flush=True)
+  for name, bed_preset, pol_rel, skind, extra_args in specs:
+    print(f"\n[CPP MAX_HOP] {name} (trials={args.trials}, eval={args.sim_eval.name}, bed={bed_preset}) ...", flush=True)
     res = _run_one_stack(
       name=name,
-      sim_eval=sim_eval,
+      sim_eval=args.sim_eval,
       policy_rel=pol_rel,
       surface_kind=skind,
       out_root=out_root,
@@ -824,6 +855,7 @@ def main() -> None:
       args=args,
       trials=args.trials,
       video_path=None,
+      extra_sim_args=extra_args,
     )
     results.append(res)
     if args.record_videos:
@@ -831,7 +863,7 @@ def main() -> None:
       print(f"[CPP VIDEO] Recording {name}_video -> {vname} ...", flush=True)
       vres = _run_one_stack(
         name=f"{name}_video",
-        sim_eval=sim_eval,
+        sim_eval=args.sim_eval,
         policy_rel=pol_rel,
         surface_kind=skind,
         out_root=out_root,
@@ -839,6 +871,7 @@ def main() -> None:
         args=args,
         trials=1,
         video_path=vid_dir / vname,
+        extra_sim_args=extra_args,
       )
       results.append(vres)
 
@@ -851,7 +884,7 @@ def main() -> None:
         "ros_domain": args.domain_id,
         "disclaimer": (
           "Diagnostic sim2sim verification in C++ unitree_mujoco (2 ms, Go2 16.514412 kg, "
-          "28.8 V 4Q GO-M8010-6 curve) driven by C++ legged_rl_deploy_node; "
+          "28.8 V 4Q GO-M8010-6 curve, R_batt=0.036 Ohm) driven by C++ legged_rl_deploy_node; "
           "not proof of physical hardware safety."
         ),
         "runs": results,

@@ -3,10 +3,11 @@
 
 Reuses the proven ROS 2 loopback driver, GamepadFSM trigger helper, and trace scorer from
 ``eval_suppermimic_trampoline_sim2sim.py`` without altering any existing scripts or configs.
-Tests Step 1 (``s1``), Step 2 (``s2_drmed``), and Step 3 (``s3_drwide``) across:
-  - Nominal L1 pretensioned trampoline (``eval_go2_l1.yaml``)
-  - Blind L2 43-node cable mat (``eval_go2_l2.yaml``)
-  - Blind L2 73-node cable mat (``eval_go2_l2_r3.yaml``) for the selected best policy
+Tests Step 1 (``s1``), Step 2 (``s2_drmed``), and Step 3 (``s3_drwide``) using
+``eval_go2.yaml`` with ``--bed`` overrides across:
+  - Nominal L1 pretensioned trampoline (``--bed l1``)
+  - Blind L2 43-node cable mat (``--bed l2_43``)
+  - Blind L2 73-node cable mat (``--bed l2_r3``, default) for the selected best policy
 and records continuous showcase MP4 videos under ``results/trampoline/b1_double_dr_20261126/videos/``.
 """
 
@@ -487,10 +488,13 @@ def main() -> None:
   )
   p.add_argument(
     "--run-mode",
-    choices=("matrix", "showcase"),
+    choices=("single", "matrix", "showcase"),
     default=None,
     help="Orchestrate C++ unitree_mujoco + legged_rl_deploy_node automatically.",
   )
+  p.add_argument("--bed", type=str, default="l2_r3")
+  p.add_argument("--boost", action="store_true", default=False)
+  p.add_argument("--policy-rel", type=str, default=None)
   p.add_argument("--best-stage", choices=("s1", "s2", "s3"), default="s3")
   p.add_argument("--domain-id", type=int, default=91)
   p.add_argument("--controller-mode", choices=("fsm", "showcase"), default="fsm")
@@ -514,42 +518,61 @@ def main() -> None:
   env = _ros_loopback_env(args.domain_id)
   cfg_dir = WS_DIR / "src/unitree_mujoco/simulate/config"
   bundle_rel = "src/legged_rl_deploy/policies/go2/suppermimic_trampoline"
-  eval_l1 = cfg_dir / "eval_go2_l1.yaml"
-  eval_l2 = cfg_dir / "eval_go2_l2.yaml"
-  eval_l2_r3 = cfg_dir / "eval_go2_l2_r3.yaml"
+  eval_go2 = cfg_dir / "eval_go2.yaml"
 
   best_pol_rel = f"{bundle_rel}/multi-policies-b1-double-{args.best_stage}.yaml"
+  boost_args = ["--boost"] if args.boost else []
+
+  if args.run_mode == "single":
+    pol_rel = args.policy_rel or best_pol_rel
+    cli = ["--controller-mode", args.controller_mode]
+    if args.skills:
+      cli.extend(["--skills", *args.skills])
+    res = _run_one_stack(
+      name=args.label,
+      sim_eval=eval_go2,
+      policy_rel=pol_rel,
+      out_root=out_root,
+      env=env,
+      args=args,
+      extra_cli=cli,
+      extra_sim_args=["--bed", args.bed, *boost_args],
+    )
+    (out_root / "cpp_eval_single.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
+    print(f"  [SUMMARY] {args.label}: {res.get('passed', 0)}/{res.get('total', 0)}")
+    return
 
   if args.run_mode == "matrix":
-    runs: list[tuple[str, Path, str]] = [
-      ("s1_on_l1", eval_l1, f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
-      ("s2_drmed_on_l1", eval_l1, f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
-      ("s3_drwide_on_l1", eval_l1, f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
-      ("s1_on_l2_43", eval_l2, f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
-      ("s2_drmed_on_l2_43", eval_l2, f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
-      ("s3_drwide_on_l2_43", eval_l2, f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
-      (f"{args.best_stage}_on_l2_73", eval_l2_r3, best_pol_rel),
+    runs: list[tuple[str, str, str]] = [
+      ("s1_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
+      ("s2_drmed_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
+      ("s3_drwide_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
+      ("s1_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
+      ("s2_drmed_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
+      ("s3_drwide_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
+      (f"{args.best_stage}_on_l2_73", "l2_r3", best_pol_rel),
     ]
     cli = ["--controller-mode", "fsm"]
     if args.skills:
       cli.extend(["--skills", *args.skills])
 
     stacks: list[dict[str, Any]] = []
-    for name, sim_eval, pol_rel in runs:
-      print(f"\n[CPP MATRIX] Running {name} ({sim_eval.name}, {pol_rel}) ...", flush=True)
+    for name, bed_preset, pol_rel in runs:
+      print(f"\n[CPP MATRIX] Running {name} (eval_go2.yaml --bed {bed_preset}, {pol_rel}) ...", flush=True)
       res = _run_one_stack(
         name=name,
-        sim_eval=sim_eval,
+        sim_eval=eval_go2,
         policy_rel=pol_rel,
         out_root=out_root,
         env=env,
         args=args,
         extra_cli=cli,
+        extra_sim_args=["--bed", bed_preset, *boost_args],
       )
       stacks.append(
         {
           "name": name,
-          "sim_eval": sim_eval.name,
+          "sim_eval": f"{eval_go2.name} --bed {bed_preset}",
           "policy_rel": pol_rel,
           "passed": res.get("passed", 0),
           "total": res.get("total", 0),
@@ -579,22 +602,25 @@ def main() -> None:
   vid_dir.mkdir(parents=True, exist_ok=True)
   showcase_clips = args.skills or ["41_b1_double_back_T030", "45_b1_double_front_T030"]
   video_specs = [
-    ("showcase_l1", eval_l1, best_pol_rel, vid_dir / f"b1_{args.best_stage}_l1_double_flips.mp4"),
-    ("showcase_l2_43", eval_l2, best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_43_double_flips.mp4"),
-    ("showcase_l2_73", eval_l2_r3, best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_73_double_flips.mp4"),
+    ("showcase_l1", "l1", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l1_double_flips.mp4"),
+    ("showcase_l2_43", "l2_43", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_43_double_flips.mp4"),
+    ("showcase_l2_73", "l2_r3", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_73_double_flips.mp4"),
   ]
   vid_results: list[dict[str, Any]] = []
-  for name, sim_eval, pol_rel, vpath in video_specs:
-    print(f"\n[CPP SHOWCASE] Recording {name} -> {vpath.name} ...", flush=True)
+  for name, bed_preset, pol_rel, vpath in video_specs:
+    print(f"\n[CPP SHOWCASE] Recording {name} (--bed {bed_preset}) -> {vpath.name} ...", flush=True)
     res = _run_one_stack(
       name=name,
-      sim_eval=sim_eval,
+      sim_eval=eval_go2,
       policy_rel=pol_rel,
       out_root=out_root,
       env=env,
       args=args,
       extra_cli=["--controller-mode", "showcase", "--skills", *showcase_clips],
       extra_sim_args=[
+        "--bed",
+        bed_preset,
+        *boost_args,
         "--episode-timeout",
         "120.0",
         "--record-video",

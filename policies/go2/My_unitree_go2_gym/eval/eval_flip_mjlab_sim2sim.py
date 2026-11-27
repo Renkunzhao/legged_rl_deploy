@@ -48,7 +48,7 @@ SKILLS = (
 )
 MOTOR_COUNT = 12
 SIM_CONFIG = WORKSPACE_ROOT / "src/unitree_mujoco/simulate/config/go2.yaml"
-SIM_EVAL = WORKSPACE_ROOT / "src/unitree_mujoco/simulate/config/eval_trampoline.yaml"
+SIM_EVAL = WORKSPACE_ROOT / "src/unitree_mujoco/simulate/config/eval_go2.yaml"
 
 
 class FlipMjlabNode(EvaluationNode):
@@ -372,9 +372,11 @@ def orchestrate(args: argparse.Namespace) -> None:
                 "ros2", "run", "unitree_mujoco", "unitree_mujoco",
                 "--config", str(SIM_CONFIG),
                 "--eval", str(SIM_EVAL),
-                "-s", "scene.xml",
+                "--bed", args.bed,
                 "--no-viewer", "--no-joystick",
             ]
+            if args.boost:
+                sim_cmd.append("--boost")
             if args.motor_curve == "true":
                 sim_cmd.append("--motor-curve=true")
             elif args.motor_curve == "false":
@@ -433,6 +435,8 @@ def orchestrate(args: argparse.Namespace) -> None:
             ctl_log.close()
 
     motor_curve_args: dict[str, Any] = {
+        "bed": args.bed,
+        "boost": args.boost,
         "motor_curve": args.motor_curve,
         "motor_curve_mode": args.motor_curve_mode,
         "motor_bus_voltage": args.motor_bus_voltage,
@@ -456,6 +460,8 @@ def main() -> None:
     parser.add_argument("--status-timeout", type=positive_float, default=2.0)
     parser.add_argument("--service-timeout", type=positive_float, default=5.0)
     parser.add_argument("--transition-timeout", type=positive_float, default=8.0)
+    parser.add_argument("--bed", type=str, default="ground")
+    parser.add_argument("--boost", action="store_true", default=False)
     parser.add_argument("--motor-curve", choices=("auto", "true", "false"), default="auto")
     parser.add_argument("--motor-curve-mode", choices=("dc_motor", "motoring_only"), default=None)
     parser.add_argument("--motor-bus-voltage", type=positive_float, default=None)
