@@ -3,13 +3,13 @@
 
 Uses ``legged_rl_deploy/eval/core`` (``EvaluationNode`` + ``ControllerDriver``) with zero
 Python-side policy inference: the real C++ ``legged_rl_deploy_node`` drives ``unitree_mujoco``
-(``scene_trampoline_l1.xml``) over isolated CycloneDDS loopback.
+(``scene_trampoline.xml`` with ``--bed l2_r3``/``l1``) over isolated CycloneDDS loopback.
 
 Execution modes:
 1. Direct ROS evaluator mode (``--run-suite`` omitted): attaches to an already-running stack.
-2. Full suite orchestrator mode (``--run-suite stock|pump|boost|all|standalone-all|showcase``):
-   - ``all`` runs ``fsm_stock_25``, ``standalone_stock_check``, ``fsm_pump_6``,
-     ``standalone_pump_check``, ``fsm_boost_9``, and ``standalone_boost_check`` (43 trials).
+2. Full suite orchestrator mode (``--run-suite stock|pump|boost|full|all|showcase``):
+   - ``all`` runs ``fsm_stock_25``, ``fsm_pump_6``, and ``fsm_boost_9`` (40 FSM trials).
+   - ``full`` runs ``fsm_28p8v_full_30`` (combined 28.8 V stock + pump FSM, 30 trials).
    - ``showcase`` records continuous FSM multi-skill demonstration videos via
      ``unitree_mujoco --record-video`` for stock, pump, and boost suites.
 """
@@ -656,24 +656,6 @@ def run_ros_session(args: argparse.Namespace) -> int:
         driver.collect_window(0.8, "showcase_return_stand")
       driver.pulse(KEY_SELECT)
 
-    elif args.controller_mode == "standalone":
-      skill_meta = skills_by_name[args.skill]
-      dur = float(skill_meta["duration_s"]) + args.post_hold_s
-      trace_path = args.output / f"standalone-{args.skill}.trace.jsonl"
-      driver.reset_and_enter_high()
-      node.reset_torque_peak()
-      with trace_path.open("w", encoding="utf-8") as tfh:
-        node.trace_fh = tfh
-        samples = driver.collect_window(dur, args.skill)
-      node.trace_fh = None
-      scored = score_trampoline_flip_trace(samples, skill_meta, tail_s=args.tail_s)
-      scored["torque"] = node.torque_summary()
-      scored["safety_ok"] = bool(node.deploy_status.safety_ok)
-      rec = {"mode": "standalone", "skill": args.skill, **scored}
-      records.append(rec)
-      print(json.dumps(rec), flush=True)
-      driver.pulse(KEY_SELECT)
-
     else:
       trig_map_name = {
         "stock": "stock_fsm_triggers",
@@ -818,12 +800,7 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
   out_root.mkdir(parents=True, exist_ok=True)
   env = _ros_loopback_env(args.domain_id)
   sim_cfg = str(WS_DIR / "src/unitree_mujoco/simulate/config/go2.yaml")
-  sim_eval_stock = str(
-    WS_DIR / "src/unitree_mujoco/simulate/config/eval_go2_l1.yaml"
-  )
-  sim_eval_boost = str(
-    WS_DIR / "src/unitree_mujoco/simulate/config/eval_go2_l1_boost.yaml"
-  )
+  sim_eval = str(WS_DIR / "src/unitree_mujoco/simulate/config/eval_go2.yaml")
   bundle_rel = "src/legged_rl_deploy/policies/go2/suppermimic_trampoline"
 
   all_records: list[dict[str, Any]] = []
@@ -911,13 +888,16 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
       sim_log.close()
       time.sleep(0.5)
 
+  stock_sim_args = ["--bed", args.bed, *(["--boost"] if args.boost else [])]
+  boost_sim_args = ["--bed", args.bed, "--boost"]
+
   if args.run_suite == "showcase":
     vid_dir = out_root / "videos"
     vid_dir.mkdir(parents=True, exist_ok=True)
     showcase_specs = [
       (
         "showcase_stock",
-        sim_eval_stock,
+        stock_sim_args,
         f"{bundle_rel}/multi-policies.yaml",
         "stock",
         [
@@ -932,7 +912,7 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
       ),
       (
         "showcase_pump",
-        sim_eval_stock,
+        stock_sim_args,
         f"{bundle_rel}/multi-policies-pump.yaml",
         "pump",
         [
@@ -944,7 +924,7 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
       ),
       (
         "showcase_boost",
-        sim_eval_boost,
+        boost_sim_args,
         f"{bundle_rel}/multi-policies-boost.yaml",
         "boost",
         [
@@ -954,14 +934,15 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
         vid_dir / "deploy_boost_2x_double_flips.mp4",
       ),
     ]
-    for name, seval, pol_rel, skind, sclips, vpath in showcase_specs:
+    for name, sargs, pol_rel, skind, sclips, vpath in showcase_specs:
       all_records.extend(
         run_one_stack(
           name,
-          seval,
+          sim_eval,
           pol_rel,
           ["--controller-mode", "showcase", "--suite-kind", skind, "--skills", *sclips],
           extra_sim_args=[
+            *sargs,
             "--episode-timeout",
             "120.0",
             "--record-video",
@@ -1001,20 +982,12 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
     all_records.extend(
       run_one_stack(
         "fsm_stock_25",
-        sim_eval_stock,
+        sim_eval,
         f"{bundle_rel}/multi-policies.yaml",
         cli,
+        extra_sim_args=stock_sim_args,
       )
     )
-    if not args.skills:
-      all_records.extend(
-        run_one_stack(
-          "standalone_stock_check",
-          sim_eval_stock,
-          f"{bundle_rel}/configs/20_double_roll_left_z0750.yaml",
-          ["--controller-mode", "standalone", "--skill", "20_double_roll_left_z0750"],
-        )
-      )
 
   if args.run_suite in ("pump", "all"):
     cli = ["--controller-mode", "fsm", "--suite-kind", "pump"]
@@ -1023,20 +996,12 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
     all_records.extend(
       run_one_stack(
         "fsm_pump_6",
-        sim_eval_stock,
+        sim_eval,
         f"{bundle_rel}/multi-policies-pump.yaml",
         cli,
+        extra_sim_args=stock_sim_args,
       )
     )
-    if not args.skills:
-      all_records.extend(
-        run_one_stack(
-          "standalone_pump_check",
-          sim_eval_stock,
-          f"{bundle_rel}/configs/34_pump_double_front_b3_z0950.yaml",
-          ["--controller-mode", "standalone", "--skill", "34_pump_double_front_b3_z0950"],
-        )
-      )
 
   if args.run_suite in ("boost", "all"):
     cli = ["--controller-mode", "fsm", "--suite-kind", "boost"]
@@ -1045,35 +1010,26 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
     all_records.extend(
       run_one_stack(
         "fsm_boost_9",
-        sim_eval_boost,
+        sim_eval,
         f"{bundle_rel}/multi-policies-boost.yaml",
         cli,
+        extra_sim_args=boost_sim_args,
       )
     )
-    if not args.skills:
-      all_records.extend(
-        run_one_stack(
-          "standalone_boost_check",
-          sim_eval_boost,
-          f"{bundle_rel}/configs/32_double_back_z1100.yaml",
-          ["--controller-mode", "standalone", "--skill", "32_double_back_z1100"],
-        )
-      )
 
-  if args.run_suite == "standalone-all":
-    for item in manifest["skills"]:
-      cname = item["clip_name"]
-      if args.skills and cname not in set(args.skills):
-        continue
-      seval = sim_eval_boost if item["boosted"] else sim_eval_stock
-      all_records.extend(
-        run_one_stack(
-          f"standalone_{cname}",
-          seval,
-          item["config_rel_path"],
-          ["--controller-mode", "standalone", "--skill", cname],
-        )
+  if args.run_suite == "full":
+    cli = ["--controller-mode", "fsm", "--suite-kind", "full"]
+    if args.skills:
+      cli.extend(["--skills", *args.skills])
+    all_records.extend(
+      run_one_stack(
+        "fsm_28p8v_full_30",
+        sim_eval,
+        f"{bundle_rel}/multi-policies-28p8v-full.yaml",
+        cli,
+        extra_sim_args=stock_sim_args,
       )
+    )
 
   passed = sum(int(bool(r.get("success"))) for r in all_records)
   report = {
@@ -1108,18 +1064,19 @@ def main() -> None:
   p.add_argument("--output", type=Path, required=True)
   p.add_argument(
     "--run-suite",
-    choices=["stock", "pump", "boost", "all", "standalone-all", "showcase"],
+    choices=["stock", "pump", "boost", "full", "all", "showcase"],
     default=None,
     help="Orchestrate headless C++ unitree_mujoco + legged_rl_deploy_node automatically.",
   )
+  p.add_argument("--bed", type=str, default="l2_r3")
+  p.add_argument("--boost", action="store_true", default=False)
   p.add_argument("--domain-id", type=int, default=89)
   p.add_argument(
     "--controller-mode",
-    choices=["fsm", "standalone", "showcase"],
+    choices=["fsm", "showcase"],
     default="fsm",
   )
   p.add_argument("--suite-kind", choices=["stock", "pump", "boost", "full"], default="stock")
-  p.add_argument("--skill", type=str, default="00_stand_hold")
   p.add_argument("--skills", nargs="*", default=None)
   p.add_argument("--settle-time", type=positive_float, default=2.6)
   p.add_argument("--post-hold-s", type=positive_float, default=1.6)

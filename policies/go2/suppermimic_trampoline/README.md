@@ -2,10 +2,13 @@
 
 本目录将训练于 `/home/rkz/code/supermimic_ws/supermimic-go2-flip`（分支 `feat/go2-trampoline-flip`）的名义预紧力 L1 蹦床空翻策略完整接入 C++ `unitree_mujoco`（2 ms、PGS、`implicitfast`、`4Q GO-M8010-6` 电机曲线）与 `legged_rl_deploy_node`。
 
+> [!CAUTION]
+> **真机安全阻断提示（2026-11-27 审计）**：本目录下当前已导出的 `stock / pump / b1_double` 权重训练时尚未接入宇树确认的 **`85 A` 直流母线过流硬切断保护**（C++ 闭环 `sim2sim` 诊断实测起蹬峰值母线电流达 **`94–190 A`**，在默认 `go2.yaml` `85 A trip` 下会触发整机断电锁存）。**严禁将当前权重直接用于真机实验**；仅保留作无母线限流历史仿真对照基线，待基于 `80 A` 软惩罚 / `85 A` 切断重训的新版策略验证后替换。
+
 > **重要物理与安全边界**：
 > 1. 名义 L1 蹦床模型参数来自 `[蹦床模型]` 暂定推荐（尚未完成真床实测标定，亦未启用床参数 DR；其中足端 `foot_solref_tc=0.005 s` 等未确认参数为 `建议值，未经用户确认`）：`n_pins=72`、`rim_radius=1.93 m`、`anchor_radius=2.10 m`、`flex_radius=0.03 m`、`k_s=1450 N/m`、`T0=100 N`、`m_eff=1.0 kg`、`c_z=20 N·s/m`、足端接触 `priority=1, solref=(0.005, 1), solimp=(0.9, 0.99, 0.001, 0.5, 2)`。
 > 2. **严格 28.8 V 实机包络**（`multi-policies.yaml`、`multi-policies-pump.yaml`、`multi-policies-28p8v-full.yaml`）：受限于原厂 GO-M8010-6 四象限电机包络，单圈四向/双圈左右滚翻使用原位单跳（`stock_25`，`step=3250`），而双圈正/反空翻采用 **1~2 次直立垫跳储能再起翻的借弹跳策略（`pump_stock`, `B=2/B=3`, `step=3250`）**。
-> 3. **2.0x 放宽电机包络**（`multi-policies-boost.yaml`）：原位单跳双圈正/反空翻（`boost_9`，默认导出在 `0..4 ms` 总线延迟 DR 下继续收敛的终步检查点 `step=3999` `logs/go2_trampoline_boost_9/go2_suppermimic.onnx`，保留 `best/ step=2000` 仅作历史对照），**仅供仿真研究（须搭配 `eval_go2_l1_boost.yaml`），严禁直接用于原厂硬件**。
+> 3. **2.0x 放宽电机包络**（`multi-policies-boost.yaml`）：原位单跳双圈正/反空翻（`boost_9`，默认导出在 `0..4 ms` 总线延迟 DR 下继续收敛的终步检查点 `step=3999` `logs/go2_trampoline_boost_9/go2_suppermimic.onnx`，保留 `best/ step=2000` 仅作历史对照），**仅供仿真研究（须搭配 `eval_go2.yaml --boost`），严禁直接用于原厂硬件**。
 > 4. ONNX 策略维持纯粹体载 `[1, 240]` 本体感知与指令输入（零地面/网面外部传感器），World Model 的显式 `43D` 床面状态仅在训练期使用。
 
 ## 模型来源与 SHA256 校验（Provenance）
@@ -26,7 +29,7 @@
 
 ## 手动可视化启动（双终端 + 手柄）
 
-先编译确保 L1 场景 XML 与叠加配置安装就绪：
+先编译确保唯一蹦床场景与 `beds/` 床面 XML 及叠加配置安装就绪：
 
 ```bash
 cd /home/rkz/code/unitree_ws
@@ -37,17 +40,18 @@ source install/setup.bash
 
 ### A. 严格 28.8 V 电机（单控制器集成全部 29 个 28.8 V 技能，推荐：`multi-policies-28p8v-full.yaml`）
 
-终端 1（加载名义 L1 蹦床场景 `scene_trampoline_l1.xml` + 28.8 V 4Q 电机曲线；也可按床型替换为 `eval_go2_l2.yaml` / `eval_go2_l2_r3.yaml` / `eval_go2_3x3.yaml` / `eval_go2_ground.yaml`）：
+终端 1（统一使用 `eval_go2.yaml`：默认 `l2_r3` 73 节点 L2 网且 `boost: false`；这里通过 `--bed l1` 指定名义 L1 蹦床，也可替换为 `l2_43` / `l2_61` / `l2_r3` / `3x3` / `ground`）：
 
 ```bash
 cd /home/rkz/code/unitree_ws
 source src/unitree_lowlevel/scripts/setup.sh lo jazzy
 ros2 run unitree_mujoco unitree_mujoco \
   --config "$PWD/src/unitree_mujoco/simulate/config/go2.yaml" \
-  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_go2_l1.yaml"
+  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_go2.yaml" \
+  --bed l1
 ```
 
-终端 2（启动完整 28.8 V FSM；也可换为 `multi-policies.yaml`、`multi-policies-pump.yaml` 或单个 `configs/<clip>.yaml`）：
+终端 2（启动完整 28.8 V FSM；也可换为 `multi-policies.yaml`、`multi-policies-pump.yaml` 或 `multi-policies-b1-double.yaml`）：
 
 ```bash
 cd /home/rkz/code/unitree_ws
@@ -58,14 +62,15 @@ cd /home/rkz/code/unitree_ws
 
 ### B. 放宽 2.0x 电机原位单跳双圈正/反空翻（仅仿真：`multi-policies-boost.yaml`）
 
-终端 1（也可按床型替换为 `eval_go2_l2_boost.yaml` / `eval_go2_l2_r3_boost.yaml` / `eval_go2_3x3_boost.yaml` / `eval_go2_ground_boost.yaml`）：
+终端 1（在 `eval_go2.yaml` 上追加 `--boost`，并按床型传 `--bed l1` / `l2_r3` / `l2_43` / `l2_61` / `3x3` / `ground`）：
 
 ```bash
 cd /home/rkz/code/unitree_ws
 source src/unitree_lowlevel/scripts/setup.sh lo jazzy
 ros2 run unitree_mujoco unitree_mujoco \
   --config "$PWD/src/unitree_mujoco/simulate/config/go2.yaml" \
-  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_go2_l1_boost.yaml"
+  --eval "$PWD/src/unitree_mujoco/simulate/config/eval_go2.yaml" \
+  --bed l1 --boost
 ```
 
 终端 2：

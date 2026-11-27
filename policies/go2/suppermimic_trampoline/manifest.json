@@ -143,7 +143,7 @@
       "onnx_clip_id": 0,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/00_stand_hold.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/00_stand_hold.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_front__z0550__L4_FOC_28p8V",
@@ -177,7 +177,7 @@
       "onnx_clip_id": 1,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/01_single_front_z0550.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/01_single_front_z0550.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_front__z0600__L4_FOC_28p8V",
@@ -211,7 +211,7 @@
       "onnx_clip_id": 2,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/02_single_front_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/02_single_front_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_front__z0650__L4_FOC_28p8V",
@@ -245,7 +245,7 @@
       "onnx_clip_id": 3,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/03_single_front_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/03_single_front_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_back__z0550__L4_FOC_28p8V",
@@ -279,7 +279,7 @@
       "onnx_clip_id": 4,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/04_single_back_z0550.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/04_single_back_z0550.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_back__z0600__L4_FOC_28p8V",
@@ -313,7 +313,7 @@
       "onnx_clip_id": 5,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/05_single_back_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/05_single_back_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_back__z0650__L4_FOC_28p8V",
@@ -347,7 +347,7 @@
       "onnx_clip_id": 6,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/06_single_back_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/06_single_back_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_left__z0450__L4_FOC_28p8V",
@@ -381,7 +381,7 @@
       "onnx_clip_id": 7,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/07_single_roll_left_z0450.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/07_single_roll_left_z0450.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_left__z0500__L4_FOC_28p8V",
@@ -415,7 +415,7 @@
       "onnx_clip_id": 8,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/08_single_roll_left_z0500.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/08_single_roll_left_z0500.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_left__z0550__L4_FOC_28p8V",
@@ -449,7 +449,7 @@
       "onnx_clip_id": 9,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/09_single_roll_left_z0550.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/09_single_roll_left_z0550.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_left__z0600__L4_FOC_28p8V",
@@ -483,7 +483,7 @@
       "onnx_clip_id": 10,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/10_single_roll_left_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/10_single_roll_left_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_left__z0650__L4_FOC_28p8V",
@@ -517,7 +517,7 @@
       "onnx_clip_id": 11,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/11_single_roll_left_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/11_single_roll_left_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_right__z0450__L4_FOC_28p8V",
@@ -551,7 +551,7 @@
       "onnx_clip_id": 12,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/12_single_roll_right_z0450.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/12_single_roll_right_z0450.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_right__z0500__L4_FOC_28p8V",
@@ -585,7 +585,7 @@
       "onnx_clip_id": 13,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/13_single_roll_right_z0500.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/13_single_roll_right_z0500.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_right__z0550__L4_FOC_28p8V",
@@ -619,7 +619,7 @@
       "onnx_clip_id": 14,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/14_single_roll_right_z0550.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/14_single_roll_right_z0550.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_right__z0600__L4_FOC_28p8V",
@@ -653,7 +653,7 @@
       "onnx_clip_id": 15,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/15_single_roll_right_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/15_single_roll_right_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__single_roll_right__z0650__L4_FOC_28p8V",
@@ -687,7 +687,7 @@
       "onnx_clip_id": 16,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/16_single_roll_right_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/16_single_roll_right_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_left__z0600__L4_FOC_28p8V",
@@ -721,7 +721,7 @@
       "onnx_clip_id": 17,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/17_double_roll_left_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/17_double_roll_left_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_left__z0650__L4_FOC_28p8V",
@@ -755,7 +755,7 @@
       "onnx_clip_id": 18,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/18_double_roll_left_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/18_double_roll_left_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_left__z0700__L4_FOC_28p8V",
@@ -789,7 +789,7 @@
       "onnx_clip_id": 19,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/19_double_roll_left_z0700.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/19_double_roll_left_z0700.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_left__z0750__L4_FOC_28p8V",
@@ -823,7 +823,7 @@
       "onnx_clip_id": 20,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/20_double_roll_left_z0750.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/20_double_roll_left_z0750.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_right__z0600__L4_FOC_28p8V",
@@ -857,7 +857,7 @@
       "onnx_clip_id": 21,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/21_double_roll_right_z0600.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/21_double_roll_right_z0600.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_right__z0650__L4_FOC_28p8V",
@@ -891,7 +891,7 @@
       "onnx_clip_id": 22,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/22_double_roll_right_z0650.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/22_double_roll_right_z0650.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_right__z0700__L4_FOC_28p8V",
@@ -925,7 +925,7 @@
       "onnx_clip_id": 23,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/23_double_roll_right_z0700.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/23_double_roll_right_z0700.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_roll_right__z0750__L4_FOC_28p8V",
@@ -959,7 +959,7 @@
       "onnx_clip_id": 24,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/24_double_roll_right_z0750.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/24_double_roll_right_z0750.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_front__z0850__L4_FOC_1p50x_43p2V",
@@ -993,7 +993,7 @@
       "onnx_clip_id": 1,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/25_double_front_z0850.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/25_double_front_z0850.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_front__z0900__L4_FOC_1p50x_43p2V",
@@ -1027,7 +1027,7 @@
       "onnx_clip_id": 2,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/26_double_front_z0900.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/26_double_front_z0900.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_front__z0950__L4_FOC_1p50x_43p2V",
@@ -1061,7 +1061,7 @@
       "onnx_clip_id": 3,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/27_double_front_z0950.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/27_double_front_z0950.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_front__z1000__L4_FOC_1p50x_43p2V",
@@ -1095,7 +1095,7 @@
       "onnx_clip_id": 4,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/28_double_front_z1000.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/28_double_front_z1000.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_back__z0950__L4_FOC_1p50x_43p2V",
@@ -1129,7 +1129,7 @@
       "onnx_clip_id": 5,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/29_double_back_z0950.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/29_double_back_z0950.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_back__z1000__L4_FOC_1p50x_43p2V",
@@ -1163,7 +1163,7 @@
       "onnx_clip_id": 6,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/30_double_back_z1000.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/30_double_back_z1000.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_back__z1050__L4_FOC_1p50x_43p2V",
@@ -1197,7 +1197,7 @@
       "onnx_clip_id": 7,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/31_double_back_z1050.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/31_double_back_z1050.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "tramp__double_back__z1100__L4_FOC_1p50x_43p2V",
@@ -1231,7 +1231,7 @@
       "onnx_clip_id": 8,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_boost.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/32_double_back_z1100.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/32_double_back_z1100.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "pump_b2__double_front__z0850__L4_FOC_28p8V",
@@ -1265,7 +1265,7 @@
       "onnx_clip_id": 1,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/33_pump_double_front_b2_z0850.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/33_pump_double_front_b2_z0850.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "pump_b3__double_front__z0950__L4_FOC_28p8V",
@@ -1299,7 +1299,7 @@
       "onnx_clip_id": 2,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/34_pump_double_front_b3_z0950.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/34_pump_double_front_b3_z0950.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "pump_b2__double_back__z0850__L4_FOC_28p8V",
@@ -1333,7 +1333,7 @@
       "onnx_clip_id": 3,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/35_pump_double_back_b2_z0850.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/35_pump_double_back_b2_z0850.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "pump_b2__double_back__z0900__L4_FOC_28p8V",
@@ -1367,7 +1367,7 @@
       "onnx_clip_id": 4,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/36_pump_double_back_b2_z0900.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/36_pump_double_back_b2_z0900.yaml"
+      "inline_policy": true
     },
     {
       "case_id": "pump_b2__double_back__z0950__L4_FOC_28p8V",
@@ -1401,7 +1401,7 @@
       "onnx_clip_id": 5,
       "model_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx",
       "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/37_pump_double_back_b2_z0950.npz",
-      "config_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/37_pump_double_back_b2_z0950.yaml"
+      "inline_policy": true
     }
   ]
 }

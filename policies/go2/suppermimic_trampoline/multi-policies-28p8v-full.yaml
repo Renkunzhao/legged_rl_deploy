@@ -1,5 +1,8 @@
 # =============================================================================
 # Go2 L1 Trampoline Combined 28.8 V Hardware-Envelope FSM (Stand + 24 Stock + 5 Pump Flips)
+# Self-contained inline 'policy:' bundle (zero standalone configs/ files).
+# Stock 28.8 V GO-M8010-6 4Q motor curve enforced by unitree_mujoco / hardware FOC.
+# Pair with: unitree_mujoco --eval src/unitree_mujoco/simulate/config/eval_go2.yaml --bed l1
 # Transitions ordered 2-modifier -> 1-modifier -> 0-modifier to avoid shadowing.
 # Return to 'stand' from any flip with 'start'; 'SELECT' returns to FixStand.
 # =============================================================================
@@ -13,7 +16,58 @@ fsm:
   default: stand
   policies:
     stand:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/00_stand_hold.yaml
+      # stand_hold | clip_id=0 | boost=false
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: &sm_states
+            step_idx:
+              shape: [1, 1]
+              initialization: zeros
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 0.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: &sm_outputs
+            - {name: actions, shape: [1, 12], target: actions}
+            - {name: next_step_idx, target: state.step_idx}
+        policy_dt: 0.02
+        # Training joint order: FL, FR, RL, RR; hardware order: FR, FL, RR, RL.
+        joint_ids_map: &sm_joint_ids_map [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
+        stiffness: &sm_stiffness [35.0, 35.0, 55.0, 35.0, 35.0, 55.0, 35.0, 35.0, 55.0, 35.0, 35.0, 55.0]
+        damping: &sm_damping [0.8, 0.8, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8, 1.2, 0.8, 0.8, 1.2]
+        commands: &sm_commands {}
+        actions: &sm_actions
+          JointPositionAction:
+            process_order: [scale, offset]
+            scale: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+            offset: [-0.1, 0.9, -1.8, 0.1, 0.9, -1.8, -0.1, 0.9, -1.8, 0.1, 0.9, -1.8]
+        observations:
+          # Pure body-proprio 5-step term-major history (210D) + 1-step local mimic (30D) = 240D.
+          terms:
+            projected_gravity: &sm_obs_pg
+              length: 5
+            base_ang_vel_B: &sm_obs_angvel
+              length: 5
+            joint_pos: &sm_obs_jpos
+              length: 5
+              process_order: [offset]
+              offset: [0.1, -0.9, 1.8, -0.1, -0.9, 1.8, 0.1, -0.9, 1.8, -0.1, -0.9, 1.8]
+            joint_vel: &sm_obs_jvel
+              length: 5
+            last_action: &sm_obs_last_act
+              length: 5
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: &sm_mimic_terms [joint_pos, joint_vel, motion_anchor_ori_b]
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/00_stand_hold.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         33_pump_double_front_b2_z0850: L1 + R1 + up
         35_pump_double_back_b2_z0850: L1 + R1 + down
@@ -46,146 +100,1103 @@ fsm:
         14_single_roll_right_z0550: right
 
     33_pump_double_front_b2_z0850:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/33_pump_double_front_b2_z0850.yaml
+      # pump_b2__double_front__z0850__L4_FOC_28p8V | clip_id=1 | trigger=L1 + R1 + up
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 1.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/33_pump_double_front_b2_z0850.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     35_pump_double_back_b2_z0850:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/35_pump_double_back_b2_z0850.yaml
+      # pump_b2__double_back__z0850__L4_FOC_28p8V | clip_id=3 | trigger=L1 + R1 + down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 3.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/35_pump_double_back_b2_z0850.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     37_pump_double_back_b2_z0950:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/37_pump_double_back_b2_z0950.yaml
+      # pump_b2__double_back__z0950__L4_FOC_28p8V | clip_id=5 | trigger=L1 + R2 + down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 5.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/37_pump_double_back_b2_z0950.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     17_double_roll_left_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/17_double_roll_left_z0600.yaml
+      # tramp__double_roll_left__z0600__L4_FOC_28p8V | clip_id=17 | trigger=L1 + R1 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 17.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/17_double_roll_left_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     18_double_roll_left_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/18_double_roll_left_z0650.yaml
+      # tramp__double_roll_left__z0650__L4_FOC_28p8V | clip_id=18 | trigger=L1 + F1 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 18.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/18_double_roll_left_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     20_double_roll_left_z0750:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/20_double_roll_left_z0750.yaml
+      # tramp__double_roll_left__z0750__L4_FOC_28p8V | clip_id=20 | trigger=L1 + R2 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 20.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/20_double_roll_left_z0750.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     21_double_roll_right_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/21_double_roll_right_z0600.yaml
+      # tramp__double_roll_right__z0600__L4_FOC_28p8V | clip_id=21 | trigger=L1 + R1 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 21.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/21_double_roll_right_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     22_double_roll_right_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/22_double_roll_right_z0650.yaml
+      # tramp__double_roll_right__z0650__L4_FOC_28p8V | clip_id=22 | trigger=L1 + F1 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 22.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/22_double_roll_right_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     24_double_roll_right_z0750:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/24_double_roll_right_z0750.yaml
+      # tramp__double_roll_right__z0750__L4_FOC_28p8V | clip_id=24 | trigger=L1 + R2 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 24.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/24_double_roll_right_z0750.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     34_pump_double_front_b3_z0950:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/34_pump_double_front_b3_z0950.yaml
+      # pump_b3__double_front__z0950__L4_FOC_28p8V | clip_id=2 | trigger=L1 + up
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 2.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/34_pump_double_front_b3_z0950.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     36_pump_double_back_b2_z0900:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/36_pump_double_back_b2_z0900.yaml
+      # pump_b2__double_back__z0900__L4_FOC_28p8V | clip_id=4 | trigger=L1 + down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_pump.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 4.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/36_pump_double_back_b2_z0900.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     19_double_roll_left_z0700:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/19_double_roll_left_z0700.yaml
+      # tramp__double_roll_left__z0700__L4_FOC_28p8V | clip_id=19 | trigger=L1 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 19.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/19_double_roll_left_z0700.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     23_double_roll_right_z0700:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/23_double_roll_right_z0700.yaml
+      # tramp__double_roll_right__z0700__L4_FOC_28p8V | clip_id=23 | trigger=L1 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 23.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/23_double_roll_right_z0700.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     01_single_front_z0550:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/01_single_front_z0550.yaml
+      # tramp__single_front__z0550__L4_FOC_28p8V | clip_id=1 | trigger=R1 + up
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 1.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/01_single_front_z0550.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     03_single_front_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/03_single_front_z0650.yaml
+      # tramp__single_front__z0650__L4_FOC_28p8V | clip_id=3 | trigger=R2 + up
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 3.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/03_single_front_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     04_single_back_z0550:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/04_single_back_z0550.yaml
+      # tramp__single_back__z0550__L4_FOC_28p8V | clip_id=4 | trigger=R1 + down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 4.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/04_single_back_z0550.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     06_single_back_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/06_single_back_z0650.yaml
+      # tramp__single_back__z0650__L4_FOC_28p8V | clip_id=6 | trigger=R2 + down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 6.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/06_single_back_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     07_single_roll_left_z0450:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/07_single_roll_left_z0450.yaml
+      # tramp__single_roll_left__z0450__L4_FOC_28p8V | clip_id=7 | trigger=F1 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 7.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/07_single_roll_left_z0450.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     08_single_roll_left_z0500:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/08_single_roll_left_z0500.yaml
+      # tramp__single_roll_left__z0500__L4_FOC_28p8V | clip_id=8 | trigger=R1 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 8.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/08_single_roll_left_z0500.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     10_single_roll_left_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/10_single_roll_left_z0600.yaml
+      # tramp__single_roll_left__z0600__L4_FOC_28p8V | clip_id=10 | trigger=R2 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 10.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/10_single_roll_left_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     11_single_roll_left_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/11_single_roll_left_z0650.yaml
+      # tramp__single_roll_left__z0650__L4_FOC_28p8V | clip_id=11 | trigger=F2 + left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 11.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/11_single_roll_left_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     12_single_roll_right_z0450:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/12_single_roll_right_z0450.yaml
+      # tramp__single_roll_right__z0450__L4_FOC_28p8V | clip_id=12 | trigger=F1 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 12.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/12_single_roll_right_z0450.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     13_single_roll_right_z0500:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/13_single_roll_right_z0500.yaml
+      # tramp__single_roll_right__z0500__L4_FOC_28p8V | clip_id=13 | trigger=R1 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 13.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/13_single_roll_right_z0500.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     15_single_roll_right_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/15_single_roll_right_z0600.yaml
+      # tramp__single_roll_right__z0600__L4_FOC_28p8V | clip_id=15 | trigger=R2 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 15.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/15_single_roll_right_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     16_single_roll_right_z0650:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/16_single_roll_right_z0650.yaml
+      # tramp__single_roll_right__z0650__L4_FOC_28p8V | clip_id=16 | trigger=F2 + right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 16.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/16_single_roll_right_z0650.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     02_single_front_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/02_single_front_z0600.yaml
+      # tramp__single_front__z0600__L4_FOC_28p8V | clip_id=2 | trigger=up
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 2.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/02_single_front_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     05_single_back_z0600:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/05_single_back_z0600.yaml
+      # tramp__single_back__z0600__L4_FOC_28p8V | clip_id=5 | trigger=down
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 5.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/05_single_back_z0600.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     09_single_roll_left_z0550:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/09_single_roll_left_z0550.yaml
+      # tramp__single_roll_left__z0550__L4_FOC_28p8V | clip_id=9 | trigger=left
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 9.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/09_single_roll_left_z0550.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
 
     14_single_roll_right_z0550:
-      config: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/configs/14_single_roll_right_z0550.yaml
+      # tramp__single_roll_right__z0550__L4_FOC_28p8V | clip_id=14 | trigger=right
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/models/go2_trampoline_stock.onnx
+        model:
+          states: *sm_states
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 14.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs: *sm_outputs
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: *sm_mimic_terms
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_trampoline/motions/14_single_roll_right_z0550.npz
+                  fps: 50
+                  hardware_order: false
       transitions:
         stand: start
