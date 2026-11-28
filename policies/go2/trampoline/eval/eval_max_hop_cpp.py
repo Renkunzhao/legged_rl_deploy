@@ -124,14 +124,33 @@ def parse_simulator_trip_events(sim_log_path: Path) -> list[dict[str, Any]]:
   if not sim_log_path.exists():
     return []
   text = sim_log_path.read_text(encoding="utf-8", errors="replace")
-  pat = re.compile(
+  pat_new = re.compile(
+    r"DC bus TRIP \(([^)]+)\) at t=([0-9.]+)s: I_raw=([-0-9.]+)A V_pre=([0-9.]+)V "
+    r"\(max_I=([-0-9.]+)A, max_V=([0-9.]+)V, regen_I=([-0-9.]+)A x (\d+)/(\d+)\)"
+  )
+  pat_old = re.compile(
     r"DC bus over-current TRIP at t=([0-9.]+)s: I_raw=([0-9.]+)A > ([0-9.]+)A "
     r"\(window=([0-9.]+)s >= ([0-9.]+)s\)"
   )
   events: list[dict[str, Any]] = []
-  for m in pat.finditer(text):
+  for m in pat_new.finditer(text):
     events.append(
       {
+        "reason": str(m.group(1)),
+        "t_sim_s": float(m.group(2)),
+        "i_raw_a": float(m.group(3)),
+        "v_pre_v": float(m.group(4)),
+        "max_i_a": float(m.group(5)),
+        "max_v_v": float(m.group(6)),
+        "regen_i_a": float(m.group(7)),
+        "regen_substeps": int(m.group(8)),
+        "regen_threshold_substeps": int(m.group(9)),
+      }
+    )
+  for m in pat_old.finditer(text):
+    events.append(
+      {
+        "reason": "discharge_overcurrent_legacy",
         "t_sim_s": float(m.group(1)),
         "i_raw_a": float(m.group(2)),
         "threshold_a": float(m.group(3)),
@@ -140,6 +159,15 @@ def parse_simulator_trip_events(sim_log_path: Path) -> list[dict[str, Any]]:
       }
     )
   return events
+
+
+def _limit_gate_tier(max_pen_rad: float, viol_rate: float) -> str:
+  """Tier-A deploy joint-limit exceedance gate (2026-11-27 user-confirmed §3.2)."""
+  if max_pen_rad <= 0.015 and viol_rate <= 0.001:
+    return "green"
+  if max_pen_rad > 0.025 or viol_rate > 0.002:
+    return "red"
+  return "yellow"
 
 
 def extract_flights_and_score(
@@ -274,8 +302,11 @@ def run_ros_session(args: argparse.Namespace) -> int:
   from core.env import validate_simulation_environment
   from core.node import EvaluationNode
   from legged_rl_deploy.msg import DeployStatus
+  from std_msgs.msg import String  # noqa: PLC0415
   from unitree_go.msg import LowCmd, LowState, SportModeState
   from unitree_mujoco.msg import EpisodeStatus
+
+  bus_v_recon = 32.25 if args.bus_voltage is None else float(args.bus_voltage)
 
   class MaxHopEvalNode(EvaluationNode):
     def __init__(self, status_timeout: float) -> None:
@@ -291,6 +322,7 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.create_subscription(LowState, "/lowstate", self._on_low, 1)
       self.create_subscription(LowCmd, "/lowcmd", self._on_cmd, 1)
       self.create_subscription(SportModeState, "/sportmodestate", self._on_sport, 1)
+      self.create_subscription(String, "/unitree_mujoco/bus_telemetry", self._on_bus_tlm, 1)
 
     def reset_low_stats(self) -> None:
       self.low_samples = 0
@@ -310,22 +342,59 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.ibus_train_min = float("inf")
       self.ibus_train_cap100_samples = 0
       self.ibus_train_regen25_samples = 0
+      self.bus_tlm_samples = 0
+      self.tlm_tripped = False
+      self.tlm_trip_reason = ""
+      self.tlm_v_eff_min = float("inf")
+      self.tlm_v_eff_max = float("-inf")
+      self.tlm_regen_over15_substeps_max = 0
+      self.tlm_motor_ibus_max = 0.0
+      self.tlm_motor_over10_substeps_max = 0
+      self.tlm_limit_pen_max = 0.0
+      self.tlm_limit_viol_rate = 0.0
 
     def low_summary(self) -> dict[str, Any]:
       n = max(1, self.low_samples)
+      has_tlm = self.bus_tlm_samples > 0
+      low_pen_max = float(self.limit_pen_max) if self.low_samples else None
+      low_viol_rate = (self.limit_violated_samples / n) if self.low_samples else None
+      eff_pen = self.tlm_limit_pen_max if has_tlm else self.limit_pen_max
+      eff_viol = self.tlm_limit_viol_rate if has_tlm else (self.limit_violated_samples / n)
+      gate_tier = _limit_gate_tier(eff_pen, eff_viol) if (has_tlm or self.low_samples) else None
+      v_min_eff = (
+        round(float(self.tlm_v_eff_min), 3)
+        if has_tlm and math.isfinite(self.tlm_v_eff_min)
+        else (round(float(self.power_v_min), 3) if self.low_samples else None)
+      )
+      v_max_eff = (
+        round(float(self.tlm_v_eff_max), 3)
+        if has_tlm and math.isfinite(self.tlm_v_eff_max)
+        else (round(float(self.power_v_max), 3) if self.low_samples else None)
+      )
       return {
         "samples": self.low_samples,
+        "bus_tlm_samples": self.bus_tlm_samples,
         "abs_max_hip_thigh_nm": round(float(self.tau_peak[HIP_THIGH_IDX].max()), 3) if self.low_samples else None,
         "abs_max_calf_nm": round(float(self.tau_peak[CALF_IDX].max()), 3) if self.low_samples else None,
         "max_vel_hip_rad_s": round(float(self.dq_peak[HIP_IDX].max()), 2) if self.low_samples else None,
         "max_vel_thigh_rad_s": round(float(self.dq_peak[THIGH_IDX].max()), 2) if self.low_samples else None,
         "max_vel_calf_rad_s": round(float(self.dq_peak[CALF_IDX].max()), 2) if self.low_samples else None,
-        "max_joint_limit_penetration_rad": round(float(self.limit_pen_max), 4) if self.low_samples else None,
-        "limit_violation_rate": round(self.limit_violated_samples / n, 5) if self.low_samples else None,
+        "max_limit_penetration_rad": round(float(eff_pen), 4) if (has_tlm or self.low_samples) else None,
+        "limit_violation_step_frac": round(float(eff_viol), 5) if (has_tlm or self.low_samples) else None,
+        "limit_gate_tier": gate_tier,
+        "max_joint_limit_penetration_rad": round(low_pen_max, 4) if low_pen_max is not None else None,
+        "limit_violation_rate": round(float(low_viol_rate), 5) if low_viol_rate is not None else None,
         "lowstate_power_v_min": round(float(self.power_v_min), 3) if self.low_samples else None,
         "lowstate_power_v_max": round(float(self.power_v_max), 3) if self.low_samples else None,
         "lowstate_power_a_max": round(float(self.power_a_max), 2) if self.low_samples else None,
         "lowstate_power_a_min": round(float(self.power_a_min), 2) if self.low_samples else None,
+        "bus_trip_triggered": bool(self.tlm_tripped),
+        "bus_trip_reason": self.tlm_trip_reason or None,
+        "v_eff_min_v": v_min_eff,
+        "v_eff_max_v": v_max_eff,
+        "max_regen_sustained_gt15a_s": round(self.tlm_regen_over15_substeps_max * 0.002, 4) if has_tlm else None,
+        "max_single_motor_ibus_a": round(float(self.tlm_motor_ibus_max), 2) if has_tlm else None,
+        "max_single_motor_gt10a_window_s": round(self.tlm_motor_over10_substeps_max * 0.002, 4) if has_tlm else None,
         "ibus_hw85_max_a": round(float(self.ibus_hw_max), 2) if self.low_samples else None,
         "ibus_hw85_min_a": round(float(self.ibus_hw_min), 2) if self.low_samples else None,
         "ibus_hw85_gt85_rate": round(self.ibus_hw_ge85_samples / n, 5) if self.low_samples else None,
@@ -334,6 +403,38 @@ def run_ros_session(args: argparse.Namespace) -> int:
         "ibus_train_ge100_rate": round(self.ibus_train_cap100_samples / n, 5) if self.low_samples else None,
         "ibus_train_lt_m25_rate": round(self.ibus_train_regen25_samples / n, 5) if self.low_samples else None,
       }
+
+    def _on_bus_tlm(self, msg: String) -> None:
+      if not self.collect_low:
+        return
+      try:
+        tlm = json.loads(msg.data)
+      except json.JSONDecodeError:
+        return
+      if not tlm.get("valid", False):
+        return
+      self.bus_tlm_samples += 1
+      vv = float(tlm.get("voltage_v", 0.0))
+      if vv > 0.0:
+        self.tlm_v_eff_min = min(self.tlm_v_eff_min, vv)
+        self.tlm_v_eff_max = max(self.tlm_v_eff_max, vv)
+      if tlm.get("tripped", False):
+        self.tlm_tripped = True
+        if not self.tlm_trip_reason:
+          self.tlm_trip_reason = str(tlm.get("trip_reason", ""))
+      self.tlm_regen_over15_substeps_max = max(
+        self.tlm_regen_over15_substeps_max, int(tlm.get("regen_overcurrent_substeps", 0))
+      )
+      self.tlm_motor_ibus_max = max(
+        self.tlm_motor_ibus_max, float(tlm.get("max_motor_bus_current_a", 0.0))
+      )
+      self.tlm_motor_over10_substeps_max = max(
+        self.tlm_motor_over10_substeps_max, int(tlm.get("motor_over10_substeps", 0))
+      )
+      self.tlm_limit_pen_max = max(
+        self.tlm_limit_pen_max, float(tlm.get("max_limit_penetration_rad", 0.0))
+      )
+      self.tlm_limit_viol_rate = float(tlm.get("limit_violation_rate", self.tlm_limit_viol_rate))
 
     def _on_low(self, msg: LowState) -> None:
       self.low = msg
@@ -364,7 +465,7 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.power_a_min = min(self.power_a_min, pa)
 
       i_hw = compute_bus_current_a(
-        tau, dq, bus_v=28.8, r_eq=0.2290, idle_w=45.0, eta_drive=1.0, eta_regen=1.0, r_batt=0.036
+        tau, dq, bus_v=bus_v_recon, r_eq=0.2290, idle_w=45.0, eta_drive=1.0, eta_regen=1.0, r_batt=0.036
       )
       i_tr = compute_bus_current_a(
         tau, dq, bus_v=28.8, r_eq=0.2774, idle_w=21.0, eta_drive=0.85, eta_regen=0.85
@@ -464,12 +565,13 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.arm_episode(resp.episode_id)
       return int(resp.episode_id)
 
-    def enter_policy_with_hop(self) -> None:
+    def _enter_high_controller(
+      self, *, keys_on_press: int, keys_on_release: int, description: str
+    ) -> None:
       baseline_reset_sequence = self.node.deploy_status.policy_reset_sequence
-      self.node.set_command(keys=KEY_START | KEY_A, ly=0.0)
+      self.node.set_command(keys=keys_on_press, ly=0.0)
       self.node.pump(self.args.button_hold)
-      # Keep KEY_A asserted continuously across START release -> zero WAIT ticks.
-      self.node.set_command(keys=KEY_A, ly=0.0)
+      self.node.set_command(keys=keys_on_release, ly=0.0)
 
       def policy_is_ready() -> bool:
         status = self.node.deploy_status
@@ -483,7 +585,7 @@ def run_ros_session(args: argparse.Namespace) -> int:
         self.node.wait_until(
           policy_is_ready,
           timeout=self.args.transition_timeout,
-          description="reset and valid HIGH_CONTROLLER policy (KEY_A held)",
+          description=description,
           fail_on_estop=True,
         )
       except SafetyStop as error:
@@ -491,10 +593,38 @@ def run_ros_session(args: argparse.Namespace) -> int:
       except TransitionTimeout as error:
         raise TrialFailure("POLICY_START_TIMEOUT", str(error)) from error
 
-    def collect_hop_window(self, duration_s: float) -> tuple[list[dict[str, Any]], str | None]:
-      self.node.phase = "max_hop"
+    def enter_policy_in_wait(self, wait_hold_s: float) -> None:
+      """Enter HIGH_CONTROLLER in WAIT_COMMAND (KEY_START only, KEY_A=0) and settle for wait_hold_s."""
+      self.node.phase = "wait_hold"
+      self._enter_high_controller(
+        keys_on_press=KEY_START,
+        keys_on_release=0,
+        description="reset and valid HIGH_CONTROLLER policy in WAIT_COMMAND",
+      )
+      if wait_hold_s > 0.0:
+        self.node.pump(wait_hold_s)
+
+    def enter_policy_with_hop(self) -> None:
+      # Keep KEY_A asserted continuously across START release -> zero WAIT ticks.
+      self._enter_high_controller(
+        keys_on_press=KEY_START | KEY_A,
+        keys_on_release=KEY_A,
+        description="reset and valid HIGH_CONTROLLER policy (KEY_A held)",
+      )
+
+    def collect_hop_window(
+      self, duration_s: float, *, wait_hold_s: float
+    ) -> tuple[list[dict[str, Any]], str | None]:
       self.node.reset_low_stats()
       self.node.collect_low = True
+      if wait_hold_s > 0.0:
+        self.enter_policy_in_wait(wait_hold_s)
+        self.node.phase = "max_hop"
+        self.node.set_command(keys=KEY_A, ly=0.0)
+      else:
+        self.node.phase = "max_hop"
+        self.enter_policy_with_hop()
+
       samples: list[dict[str, Any]] = []
       if self.node.sample is not None:
         samples.append(self.node.sample.copy())
@@ -505,7 +635,6 @@ def run_ros_session(args: argparse.Namespace) -> int:
       early_reason: str | None = None
       wall_deadline = time.monotonic() + duration_s * 6.0 + 15.0
 
-      self.enter_policy_with_hop()
       while float(self.node.sample["t"]) - start_t < duration_s:
         self.node.spin_once(0.002)
         self.node.assert_fresh()
@@ -561,13 +690,11 @@ def run_ros_session(args: argparse.Namespace) -> int:
       trace_path = args.output / f"trial_{t_idx:02d}.trace.jsonl"
       try:
         driver.reset_and_enter_high()
-        # Optional brief wait hold before KEY_A
-        if args.wait_hold_s > 0.0:
-          node.phase = "wait_hold"
-          node.pump(args.wait_hold_s)
         with trace_path.open("w", encoding="utf-8") as tfh:
           node.trace_fh = tfh
-          samples, early_reason = driver.collect_hop_window(args.duration_s)
+          samples, early_reason = driver.collect_hop_window(
+            args.duration_s, wait_hold_s=args.wait_hold_s
+          )
         node.trace_fh = None
         scored = extract_flights_and_score(
           samples,
@@ -576,10 +703,25 @@ def run_ros_session(args: argparse.Namespace) -> int:
           target_duration_s=args.duration_s,
         )
         scored["trial"] = t_idx
+        scored["wait_hold_s"] = args.wait_hold_s
         scored["early_stop_reason"] = early_reason
         scored["safety_ok"] = bool(node.deploy_status.safety_ok)
         trials_out.append(scored)
-        print(json.dumps({"trial": t_idx, "survived": scored["survived_20s"], "flights": scored["flight_count_confirmed"], "steady_apex": scored["steady_base_apex_w_mean_m"], "best_apex": scored["best_base_apex_w_m"], "ibus_hw_max": scored["low_stats"]["ibus_hw85_max_a"]}), flush=True)
+        print(
+          json.dumps(
+            {
+              "trial": t_idx,
+              "survived": scored["survived_20s"],
+              "flights": scored["flight_count_confirmed"],
+              "steady_apex": scored["steady_base_apex_w_mean_m"],
+              "best_apex": scored["best_base_apex_w_m"],
+              "ibus_hw_max": scored["low_stats"]["ibus_hw85_max_a"],
+              "bus_trip": scored["low_stats"]["bus_trip_triggered"],
+              "limit_gate": scored["low_stats"]["limit_gate_tier"],
+            }
+          ),
+          flush=True,
+        )
       except (EvaluationError, TrialFailure, TransitionTimeout, SafetyStop) as exc:
         node.collect_low = False
         node.trace_fh = None
@@ -718,6 +860,8 @@ def _run_one_stack(
       "--reset-ready-timeout",
       str(args.reset_ready_timeout),
     ]
+    if args.bus_voltage is not None:
+      eval_cmd.extend(["--bus-voltage", str(args.bus_voltage)])
     subprocess.run(eval_cmd, cwd=str(WS_DIR), env=env, check=False)
   finally:
     _stop_proc_group(ctl_proc)
@@ -773,7 +917,24 @@ def main() -> None:
   p.add_argument("--surface-kind", choices=("ground", "bed"), default="bed")
   p.add_argument("--trials", type=positive_int, default=3)
   p.add_argument("--duration-s", type=positive_float, default=20.0)
-  p.add_argument("--wait-hold-s", type=float, default=0.0)
+  p.add_argument(
+    "--wait-hold-s",
+    type=float,
+    default=0.6,
+    help="HIGH_CONTROLLER WAIT_COMMAND hold duration before KEY_A (0.6 s = 30 ticks; 建议值，未经用户确认)",
+  )
+  p.add_argument(
+    "--ground-foot-001",
+    action=argparse.BooleanOptionalAction,
+    default=True,
+    help="Use --bed ground_001 (0.01 s foot contact XML) for ground runs; --no-ground-foot-001 uses legacy ground.",
+  )
+  p.add_argument(
+    "--bus-voltage",
+    type=float,
+    default=None,
+    help="Override unitree_mujoco --motor-bus-voltage <V> (e.g. 32.25 / 30.5 / 28.8).",
+  )
   p.add_argument("--settle-time", type=positive_float, default=2.6)
   p.add_argument("--reset-ready-timeout", type=positive_float, default=15.0)
   p.add_argument("--button-hold", type=positive_float, default=0.06)
@@ -794,6 +955,8 @@ def main() -> None:
   vid_dir = out_root / "videos"
   pol_ground = "src/legged_rl_deploy/policies/go2/trampoline/config_max_hop_ground_v3.yaml"
   pol_l1 = "src/legged_rl_deploy/policies/go2/trampoline/config_max_hop_l1_v3.yaml"
+  bus_v_args = ["--motor-bus-voltage", str(args.bus_voltage)] if args.bus_voltage is not None else []
+  ground_bed = "ground_001" if args.ground_foot_001 else "ground"
 
   if args.run_mode == "single":
     if args.policy_rel is None:
@@ -804,6 +967,7 @@ def main() -> None:
       single_sim_args.extend(["--bed", args.bed])
     if args.boost:
       single_sim_args.append("--boost")
+    single_sim_args.extend(bus_v_args)
     res = _run_one_stack(
       name=args.name,
       sim_eval=args.sim_eval,
@@ -821,19 +985,19 @@ def main() -> None:
 
   boost_args = ["--boost"] if args.boost else []
   specs_strict = [
-    ("strict85a_ground_v3", "ground", pol_ground, "ground", ["--bed", "ground", *boost_args]),
-    ("strict85a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args]),
-    ("strict85a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args]),
-    ("strict85a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args]),
-    ("strict85a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args]),
+    ("strict85a_ground_v3", ground_bed, pol_ground, "ground", ["--bed", ground_bed, *boost_args, *bus_v_args]),
+    ("strict85a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args, *bus_v_args]),
+    ("strict85a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args, *bus_v_args]),
+    ("strict85a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args, *bus_v_args]),
+    ("strict85a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args, *bus_v_args]),
   ]
   clamp100_flags = ["--motor-bus-limit-action", "clamp", "--motor-bus-current-limit", "100.0"]
   specs_clamp = [
-    ("clamp100a_ground_v3", "ground", pol_ground, "ground", ["--bed", "ground", *boost_args, *clamp100_flags]),
-    ("clamp100a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args, *clamp100_flags]),
-    ("clamp100a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args, *clamp100_flags]),
-    ("clamp100a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args, *clamp100_flags]),
-    ("clamp100a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args, *clamp100_flags]),
+    ("clamp100a_ground_v3", ground_bed, pol_ground, "ground", ["--bed", ground_bed, *boost_args, *bus_v_args, *clamp100_flags]),
+    ("clamp100a_l1_v3", "l1", pol_l1, "bed", ["--bed", "l1", *boost_args, *bus_v_args, *clamp100_flags]),
+    ("clamp100a_l2_43_v3", "l2_43", pol_l1, "bed", ["--bed", "l2_43", *boost_args, *bus_v_args, *clamp100_flags]),
+    ("clamp100a_l2_61_v3", "l2_61", pol_l1, "bed", ["--bed", "l2_61", *boost_args, *bus_v_args, *clamp100_flags]),
+    ("clamp100a_l2_73_v3", "l2_r3", pol_l1, "bed", ["--bed", "l2_r3", *boost_args, *bus_v_args, *clamp100_flags]),
   ]
 
   specs: list[tuple[str, str, str, str, list[str]]] = []
