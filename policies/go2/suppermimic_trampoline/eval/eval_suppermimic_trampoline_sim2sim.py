@@ -64,11 +64,134 @@ BUTTON_BITS: dict[str, int] = {
 
 DIRECTION_AXIS_BODY: dict[str, tuple[float, float, float]] = {
   "none": (0.0, 0.0, 0.0),
+  "up": (0.0, 0.0, 0.0),
   "front": (0.0, 1.0, 0.0),
   "back": (0.0, -1.0, 0.0),
+  "left": (-1.0, 0.0, 0.0),
+  "right": (1.0, 0.0, 0.0),
   "roll_left": (-1.0, 0.0, 0.0),
   "roll_right": (1.0, 0.0, 0.0),
 }
+
+# Hardware joint order: FR, FL, RR, RL; each leg is (hip, thigh, calf).
+GO2_JOINT_LIMIT_LO_HW = np.asarray(
+  [
+    -1.0472, -1.5708, -2.7227,  # FR
+    -1.0472, -1.5708, -2.7227,  # FL
+    -1.0472, -0.5236, -2.7227,  # RR
+    -1.0472, -0.5236, -2.7227,  # RL
+  ],
+  dtype=np.float64,
+)
+GO2_JOINT_LIMIT_HI_HW = np.asarray(
+  [
+    1.0472, 3.4907, -0.83776,   # FR
+    1.0472, 3.4907, -0.83776,   # FL
+    1.0472, 4.5379, -0.83776,   # RR
+    1.0472, 4.5379, -0.83776,   # RL
+  ],
+  dtype=np.float64,
+)
+GO2_JOINT_NAMES_HW = (
+  "FR_hip", "FR_thigh", "FR_calf",
+  "FL_hip", "FL_thigh", "FL_calf",
+  "RR_hip", "RR_thigh", "RR_calf",
+  "RL_hip", "RL_thigh", "RL_calf",
+)
+KT_HW = np.asarray([0.63895, 0.63895, 1.2248] * 4, dtype=np.float64)  # 建议值，未经用户确认
+R_EQ_OHM = 0.2290
+TIER_A_GREEN_RAD = 0.015
+TIER_A_GREEN_RATE = 0.001
+TIER_A_RED_RAD = 0.025
+TIER_A_RED_RATE = 0.002
+
+
+def compute_electrical_and_limit_telemetry(samples: list[dict[str, Any]]) -> dict[str, Any]:
+  """Score /lowstate DC-bus electrical, single-motor 10 A, and Tier-A joint-limit gates."""
+  if not samples:
+    return {
+      "bus_tripped": False,
+      "peak_i_bus_a": 0.0,
+      "min_i_bus_a": 0.0,
+      "min_v_eff_v": 0.0,
+      "max_v_eff_v": 0.0,
+      "max_abs_qdot_rad_s": 0.0,
+      "max_single_motor_ibus_a": 0.0,
+      "max_single_motor_cont_gt10a_s": 0.0,
+      "max_limit_penetration_rad": 0.0,
+      "limit_violation_rate": 0.0,
+      "limit_gate_tier_a": "green",
+      "worst_limit_joint": None,
+    }
+
+  q = np.asarray([s["q"] for s in samples], dtype=np.float64)
+  dq = np.asarray([s["dq"] for s in samples], dtype=np.float64)
+  tau = np.asarray([s["tau_est"] for s in samples], dtype=np.float64)
+  ts = np.asarray([s.get("t", 0.02 * i) for i, s in enumerate(samples)], dtype=np.float64)
+  dt_arr = np.maximum(np.diff(ts, prepend=ts[0] - 0.02), 0.0)
+  dt_arr[0] = float(np.median(dt_arr[1:])) if dt_arr.size > 1 else 0.02
+
+  pen = np.maximum(
+    np.maximum(GO2_JOINT_LIMIT_LO_HW[None, :] - q, q - GO2_JOINT_LIMIT_HI_HW[None, :]),
+    0.0,
+  )
+  per_joint_max = pen.max(axis=0)
+  max_pen = float(per_joint_max.max())
+  viol_rate = float((pen.max(axis=1) > 1e-6).mean())
+  worst_idx = int(np.argmax(per_joint_max))
+  if max_pen <= TIER_A_GREEN_RAD and viol_rate <= TIER_A_GREEN_RATE:
+    tier = "green"
+  elif max_pen <= TIER_A_RED_RAD and viol_rate <= TIER_A_RED_RATE:
+    tier = "yellow"
+  else:
+    tier = "red"
+
+  has_bus = any("power_v" in s for s in samples)
+  if has_bus:
+    pv = np.asarray([float(s.get("power_v", 32.25)) for s in samples], dtype=np.float64)
+    i_bus = np.asarray([-float(s.get("bms_current_ma", 0.0)) / 1000.0 for s in samples], dtype=np.float64)
+    tripped = bool(np.any(pv <= 0.1))
+    live = pv > 0.1
+    peak_i = float(np.max(i_bus))
+    min_i = float(np.min(i_bus))
+    min_v = float(np.min(pv[live])) if np.any(live) else 0.0
+    max_v = float(np.max(pv[live])) if np.any(live) else 0.0
+    p_mot = tau * dq + R_EQ_OHM * np.square(tau / KT_HW[None, :])
+    i_mot = np.where(live[:, None], p_mot / np.maximum(pv[:, None], 1.0), 0.0)
+  else:
+    tripped = False
+    peak_i = 0.0
+    min_i = 0.0
+    min_v = 0.0
+    max_v = 0.0
+    p_mot = tau * dq + R_EQ_OHM * np.square(tau / KT_HW[None, :])
+    i_mot = p_mot / 32.25
+
+  max_single_mot = float(np.max(np.abs(i_mot)))
+  max_cont_s = 0.0
+  for j in range(12):
+    run_s = 0.0
+    for ti in range(len(samples)):
+      if abs(float(i_mot[ti, j])) > 10.0:
+        run_s += float(dt_arr[ti])
+        max_cont_s = max(max_cont_s, run_s)
+      else:
+        run_s = 0.0
+
+  return {
+    "bus_tripped": tripped,
+    "peak_i_bus_a": round(peak_i, 2),
+    "min_i_bus_a": round(min_i, 2),
+    "min_v_eff_v": round(min_v, 3),
+    "max_v_eff_v": round(max_v, 3),
+    "max_abs_qdot_rad_s": round(float(np.max(np.abs(dq))), 2),
+    "max_single_motor_ibus_a": round(max_single_mot, 2),
+    "max_single_motor_cont_gt10a_s": round(max_cont_s, 3),
+    "max_limit_penetration_rad": round(max_pen, 5),
+    "limit_violation_rate": round(viol_rate, 5),
+    "limit_gate_tier_a": tier,
+    "worst_limit_joint": GO2_JOINT_NAMES_HW[worst_idx] if max_pen > 1e-6 else None,
+  }
 
 # Hardware joint order: FR, FL, RR, RL; each leg is hip, thigh, calf.
 STAND_NOMINAL_HW = np.array(
@@ -184,6 +307,12 @@ def score_trampoline_stand_tail(
   if z_span > 0.10:
     failures.append("height_oscillation")
 
+  elec_lim = compute_electrical_and_limit_telemetry(samples)
+  if elec_lim["bus_tripped"]:
+    failures.append("bus_trip")
+  if elec_lim["limit_gate_tier_a"] == "red":
+    failures.append("joint_limit_tier_a_red")
+
   return {
     "success": len(failures) == 0,
     "failures": failures,
@@ -196,6 +325,7 @@ def score_trampoline_stand_tail(
     "pose_err_mean": [round(float(x), 4) for x in q_err_mean],
     "pose_err_worst": [round(float(x), 4) for x in q_err_worst],
     "foot_loaded_fraction": [round(float(x), 3) for x in loaded_frac],
+    "electrical_limits": elec_lim,
   }
 
 
@@ -210,7 +340,7 @@ def score_trampoline_flip_trace(
   direction = str(skill_meta["direction"])
   z_ref = float(skill_meta["z_apex_base_m"])
 
-  if n_turns == 0 or direction == "none":
+  if n_turns == 0 and (direction == "none" or n_bounces == 0):
     stand = score_trampoline_stand_tail(samples, tail_s=min(2.0, max(1.2, tail_s)))
     min_z = float(min(s["position"][2] for s in samples)) if samples else 0.0
     min_body_h = float(min(s["body_height"] for s in samples)) if samples else 0.0
@@ -343,12 +473,16 @@ def score_trampoline_flip_trace(
         }
       )
 
-  min_air_req = 0.14 if n_turns == 1 else 0.24
+  min_air_req = 0.14 if n_turns <= 1 else 0.24
   if not flights:
     failures.append("no_airborne_phase")
     flip_flight = None
   else:
-    flip_flight = max(flights, key=lambda w: abs(w["d_angle"]))
+    flip_flight = (
+      max(flights, key=lambda w: w["apex_z"])
+      if n_turns == 0
+      else max(flights, key=lambda w: abs(w["d_angle"]))
+    )
     if flip_flight["dur"] < min_air_req:
       failures.append("insufficient_flip_airtime")
   if n_bounces > 1 and len(flights) < n_bounces:
@@ -375,7 +509,7 @@ def score_trampoline_flip_trace(
   if abs(angle_final - target_angle) > math.radians(30.0):
     failures.append("final_rotation_angle")
 
-  apex_tol = 0.15 if n_turns == 1 else 0.20
+  apex_tol = 0.15 if n_turns <= 1 else 0.20
   apex_err = abs(apex_z - z_ref)
   if apex_err > apex_tol:
     failures.append("apex_height")
@@ -402,6 +536,12 @@ def score_trampoline_flip_trace(
   if not recovery["success"]:
     failures.extend(f"recovery_{f}" for f in recovery["failures"])
 
+  elec_lim = compute_electrical_and_limit_telemetry(samples)
+  if elec_lim["bus_tripped"] and "bus_trip" not in failures:
+    failures.append("bus_trip")
+  if elec_lim["limit_gate_tier_a"] == "red" and "joint_limit_tier_a_red" not in failures:
+    failures.append("joint_limit_tier_a_red")
+
   return {
     "success": len(failures) == 0,
     "failures": failures,
@@ -421,6 +561,7 @@ def score_trampoline_flip_trace(
     "xy_drift_120_ok": bool(xy_drift <= 1.20),
     "yaw_err_deg": round(math.degrees(yaw_err), 2),
     "phase_skips": phase_skips,
+    "electrical_limits": elec_lim,
     "recovery_stand": recovery,
   }
 
@@ -499,6 +640,9 @@ def run_ros_session(args: argparse.Namespace) -> int:
         "dq": [float(m.dq) for m in low.motor_state[:12]],
         "tau_est": [float(m.tau_est) for m in low.motor_state[:12]],
         "foot_force": [int(x) for x in low.foot_force],
+        "power_v": float(low.power_v),
+        "power_a": float(low.power_a),
+        "bms_current_ma": int(low.bms_state.current),
         "body_height": float(msg.position[2] - np.mean(feet[:, 2])),
         "loaded_body_height": loaded_bh,
         "keys": int(self.command.keys),
@@ -888,8 +1032,14 @@ def run_orchestrated_suite(args: argparse.Namespace) -> int:
       sim_log.close()
       time.sleep(0.5)
 
-  stock_sim_args = ["--bed", args.bed, *(["--boost"] if args.boost else [])]
-  boost_sim_args = ["--bed", args.bed, "--boost"]
+  volt_args = [
+    "--motor-bus-voltage",
+    f"{float(args.bus_voltage):.4g}",
+    "--motor-battery-internal-resistance",
+    f"{float(args.r_batt):.4g}",
+  ]
+  stock_sim_args = ["--bed", args.bed, *volt_args, *(["--boost"] if args.boost else [])]
+  boost_sim_args = ["--bed", args.bed, *volt_args, "--boost"]
 
   if args.run_suite == "showcase":
     vid_dir = out_root / "videos"
@@ -1068,7 +1218,14 @@ def main() -> None:
     default=None,
     help="Orchestrate headless C++ unitree_mujoco + legged_rl_deploy_node automatically.",
   )
-  p.add_argument("--bed", type=str, default="l2_r3")
+  p.add_argument(
+    "--bed",
+    type=str,
+    default="l2_r3",
+    help="Trampoline bed preset (l2_r3 [73-node], l2_61 [61-node], l2_43 [43-node], l1).",
+  )
+  p.add_argument("--bus-voltage", type=float, default=32.25)
+  p.add_argument("--r-batt", type=float, default=0.036)
   p.add_argument("--boost", action="store_true", default=False)
   p.add_argument("--domain-id", type=int, default=89)
   p.add_argument(

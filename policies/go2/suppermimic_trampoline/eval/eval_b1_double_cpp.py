@@ -492,7 +492,15 @@ def main() -> None:
     default=None,
     help="Orchestrate C++ unitree_mujoco + legged_rl_deploy_node automatically.",
   )
-  p.add_argument("--bed", type=str, default="l2_r3")
+  p.add_argument(
+    "--bed",
+    type=str,
+    default="l2_r3",
+    help="Trampoline bed preset (l2_r3, l2_61, l2_43, l1).",
+  )
+  p.add_argument("--bus-voltage", type=float, default=32.25)
+  p.add_argument("--r-batt", type=float, default=0.036)
+  p.add_argument("--voltages", type=str, default=None, help="Comma-separated V_oc sweep (e.g. 32.25,30.5,28.8)")
   p.add_argument("--boost", action="store_true", default=False)
   p.add_argument("--policy-rel", type=str, default=None)
   p.add_argument("--best-stage", choices=("s1", "s2", "s3"), default="s3")
@@ -522,6 +530,12 @@ def main() -> None:
 
   best_pol_rel = f"{bundle_rel}/multi-policies-b1-double-{args.best_stage}.yaml"
   boost_args = ["--boost"] if args.boost else []
+  volt_args = [
+    "--motor-bus-voltage",
+    f"{float(args.bus_voltage):.4g}",
+    "--motor-battery-internal-resistance",
+    f"{float(args.r_batt):.4g}",
+  ]
 
   if args.run_mode == "single":
     pol_rel = args.policy_rel or best_pol_rel
@@ -536,29 +550,38 @@ def main() -> None:
       env=env,
       args=args,
       extra_cli=cli,
-      extra_sim_args=["--bed", args.bed, *boost_args],
+      extra_sim_args=["--bed", args.bed, *volt_args, *boost_args],
     )
     (out_root / "cpp_eval_single.json").write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")
     print(f"  [SUMMARY] {args.label}: {res.get('passed', 0)}/{res.get('total', 0)}")
     return
 
   if args.run_mode == "matrix":
-    runs: list[tuple[str, str, str]] = [
-      ("s1_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
-      ("s2_drmed_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
-      ("s3_drwide_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
-      ("s1_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s1.yaml"),
-      ("s2_drmed_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s2.yaml"),
-      ("s3_drwide_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s3.yaml"),
-      (f"{args.best_stage}_on_l2_73", "l2_r3", best_pol_rel),
+    runs: list[tuple[str, str, str, float]] = [
+      ("s1_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s1.yaml", args.bus_voltage),
+      ("s2_drmed_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s2.yaml", args.bus_voltage),
+      ("s3_drwide_on_l1", "l1", f"{bundle_rel}/multi-policies-b1-double-s3.yaml", args.bus_voltage),
+      ("s1_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s1.yaml", args.bus_voltage),
+      ("s2_drmed_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s2.yaml", args.bus_voltage),
+      ("s3_drwide_on_l2_43", "l2_43", f"{bundle_rel}/multi-policies-b1-double-s3.yaml", args.bus_voltage),
+      (f"{args.best_stage}_on_l2_61", "l2_61", best_pol_rel, args.bus_voltage),
+      (f"{args.best_stage}_on_l2_73", "l2_r3", best_pol_rel, args.bus_voltage),
     ]
+    if args.voltages:
+      for vs in [float(x) for x in args.voltages.split(",") if x.strip()]:
+        runs.append(
+          (f"{args.best_stage}_on_l1_v{vs:.2f}".replace(".", "p"), "l1", best_pol_rel, vs)
+        )
     cli = ["--controller-mode", "fsm"]
     if args.skills:
       cli.extend(["--skills", *args.skills])
 
     stacks: list[dict[str, Any]] = []
-    for name, bed_preset, pol_rel in runs:
-      print(f"\n[CPP MATRIX] Running {name} (eval_go2.yaml --bed {bed_preset}, {pol_rel}) ...", flush=True)
+    for name, bed_preset, pol_rel, v_oc in runs:
+      print(
+        f"\n[CPP MATRIX] Running {name} (eval_go2.yaml --bed {bed_preset} V={v_oc:.2f}V, {pol_rel}) ...",
+        flush=True,
+      )
       res = _run_one_stack(
         name=name,
         sim_eval=eval_go2,
@@ -567,16 +590,31 @@ def main() -> None:
         env=env,
         args=args,
         extra_cli=cli,
-        extra_sim_args=["--bed", bed_preset, *boost_args],
+        extra_sim_args=[
+          "--bed",
+          bed_preset,
+          "--motor-bus-voltage",
+          f"{v_oc:.4g}",
+          "--motor-battery-internal-resistance",
+          f"{float(args.r_batt):.4g}",
+          *boost_args,
+        ],
       )
+      recs = res.get("records", [])
       stacks.append(
         {
           "name": name,
           "sim_eval": f"{eval_go2.name} --bed {bed_preset}",
+          "v_oc_v": float(v_oc),
+          "r_batt_ohm": float(args.r_batt),
           "policy_rel": pol_rel,
           "passed": res.get("passed", 0),
           "total": res.get("total", 0),
-          "records": res.get("records", []),
+          "bus_trips": sum(int(bool(r.get("electrical_limits", {}).get("bus_tripped"))) for r in recs),
+          "limit_tier_a_reds": sum(
+            int(r.get("electrical_limits", {}).get("limit_gate_tier_a") == "red") for r in recs
+          ),
+          "records": recs,
         }
       )
 
@@ -584,9 +622,11 @@ def main() -> None:
       "suite": "b1_double_cpp_matrix",
       "ros_domain": args.domain_id,
       "best_stage_for_l2_r3": args.best_stage,
+      "v_oc_v": float(args.bus_voltage),
+      "r_batt_ohm": float(args.r_batt),
       "disclaimer": (
         "Diagnostic sim2sim verification in C++ unitree_mujoco (2 ms PGS, 16.514412 kg, "
-        "foot tc=0.01 s, 28.8 V 4Q GO-M8010-6 curve) driven by C++ legged_rl_deploy_node; "
+        "foot tc=0.01 s, 0.036 ohm sag + Scheme A) driven by C++ legged_rl_deploy_node; "
         "not proof of physical hardware safety."
       ),
       "stacks": stacks,
@@ -604,6 +644,7 @@ def main() -> None:
   video_specs = [
     ("showcase_l1", "l1", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l1_double_flips.mp4"),
     ("showcase_l2_43", "l2_43", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_43_double_flips.mp4"),
+    ("showcase_l2_61", "l2_61", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_61_double_flips.mp4"),
     ("showcase_l2_73", "l2_r3", best_pol_rel, vid_dir / f"b1_{args.best_stage}_l2_73_double_flips.mp4"),
   ]
   vid_results: list[dict[str, Any]] = []
@@ -620,6 +661,7 @@ def main() -> None:
       extra_sim_args=[
         "--bed",
         bed_preset,
+        *volt_args,
         *boost_args,
         "--episode-timeout",
         "120.0",
