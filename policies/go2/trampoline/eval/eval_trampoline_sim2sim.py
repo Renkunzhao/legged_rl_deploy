@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import rclpy
 from legged_rl_deploy.msg import DeployStatus
+from std_msgs.msg import String as RosString
 from unitree_go.msg import LowCmd, LowState, SportModeState
 from unitree_mujoco.msg import EpisodeStatus
 
@@ -310,6 +311,164 @@ def command_switch_ready(phase, t, flight, velocity_z, new_contact, apex_vz=0.0)
     return bool(velocity_z <= apex_vz and t - flight["takeoff_t"] > .1)
 
 
+def _tier_a_classify_1turn(max_pen_rad: float, viol_rate: float) -> str:
+    """Tier-A joint-limit gate for stand / hop / 1-turn flip (建议值，未经用户确认)."""
+    if max_pen_rad <= 0.015 and viol_rate <= 0.001:
+        return "green"
+    if max_pen_rad <= 0.025 and viol_rate <= 0.002:
+        return "yellow"
+    return "red"
+
+
+def _tier_a_classify_2turn(max_pen_rad: float, viol_rate: float) -> str:
+    """Tier-A joint-limit gate for 2-turn flips (建议值，未经用户确认)."""
+    if max_pen_rad <= 0.025 and viol_rate <= 0.002:
+        return "green"
+    return "red"
+
+
+def evaluate_tier_a_limits(
+    max_pen_1t: float,
+    viol_steps_1t: int,
+    steps_1t: int,
+    max_pen_2t: float,
+    viol_steps_2t: int,
+    steps_2t: int,
+) -> dict:
+    """Summarize Tier-A joint-limit penetration and violation-rate gates (建议值，未经用户确认)."""
+    rate_1t = float(viol_steps_1t) / float(max(1, steps_1t)) if steps_1t > 0 else 0.0
+    rate_2t = float(viol_steps_2t) / float(max(1, steps_2t)) if steps_2t > 0 else 0.0
+    gate_1t = _tier_a_classify_1turn(max_pen_1t, rate_1t)
+    gate_2t = _tier_a_classify_2turn(max_pen_2t, rate_2t)
+    if "red" in (gate_1t, gate_2t):
+        overall = "red"
+    elif gate_1t == "yellow":
+        overall = "yellow"
+    else:
+        overall = "green"
+    return {
+        "threshold_source": "建议值，未经用户确认",
+        "stand_hop_1turn": {
+            "samples": int(steps_1t),
+            "max_limit_penetration_rad": round(float(max_pen_1t), 5),
+            "limit_violation_steps": int(viol_steps_1t),
+            "limit_violation_rate": round(rate_1t, 6),
+            "gate": gate_1t,
+        },
+        "2turn": {
+            "samples": int(steps_2t),
+            "max_limit_penetration_rad": round(float(max_pen_2t), 5),
+            "limit_violation_steps": int(viol_steps_2t),
+            "limit_violation_rate": round(rate_2t, 6),
+            "gate": gate_2t,
+        },
+        "overall_gate": overall,
+    }
+
+
+class BusTelemetryTracker:
+    """Accumulates /unitree_mujoco/bus_telemetry statistics over one evaluation window."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.samples = 0
+        self.tripped = False
+        self.trip_reason = ""
+        self.pre_trip_voltage_v: float | None = None
+        self.bus_i_max_a = -math.inf
+        self.bus_i_min_a = math.inf
+        self.v_eff_min_v = math.inf
+        self.v_eff_max_v = -math.inf
+        self.max_motor_bus_current_a = 0.0
+        self.motor_over10_substeps = 0
+        self.sim_max_limit_penetration_rad = 0.0
+        self.sim_limit_violation_rate = 0.0
+        self.regen_overcurrent_substeps_max = 0
+        self.max_pen_1t = 0.0
+        self.viol_steps_1t = 0
+        self.steps_1t = 0
+        self.max_pen_2t = 0.0
+        self.viol_steps_2t = 0
+        self.steps_2t = 0
+
+    def record(self, payload: str | dict, phase: str = "setup") -> None:
+        data = json.loads(payload) if isinstance(payload, str) else dict(payload)
+        if not data.get("valid", True) or phase in ("setup", "reset"):
+            return
+        self.samples += 1
+        tripped = bool(data.get("tripped", False))
+        if tripped:
+            self.tripped = True
+            reason = str(data.get("trip_reason", "") or "")
+            if reason and not self.trip_reason:
+                self.trip_reason = reason
+            pre_v = data.get("pre_trip_voltage_v")
+            if pre_v is not None and self.pre_trip_voltage_v is None:
+                self.pre_trip_voltage_v = float(pre_v)
+        i_val = float(data.get("raw_current_a" if tripped else "total_current_a", 0.0))
+        self.bus_i_max_a = max(self.bus_i_max_a, i_val)
+        self.bus_i_min_a = min(self.bus_i_min_a, i_val)
+        if not tripped:
+            v_val = float(data.get("voltage_v", 0.0))
+            if v_val > 0.0:
+                self.v_eff_min_v = min(self.v_eff_min_v, v_val)
+                self.v_eff_max_v = max(self.v_eff_max_v, v_val)
+        self.max_motor_bus_current_a = max(
+            self.max_motor_bus_current_a, float(data.get("max_motor_bus_current_a", 0.0))
+        )
+        self.motor_over10_substeps = max(
+            self.motor_over10_substeps, int(data.get("motor_over10_substeps", 0))
+        )
+        self.regen_overcurrent_substeps_max = max(
+            self.regen_overcurrent_substeps_max, int(data.get("regen_overcurrent_substeps", 0))
+        )
+        self.sim_max_limit_penetration_rad = max(
+            self.sim_max_limit_penetration_rad, float(data.get("max_limit_penetration_rad", 0.0))
+        )
+        self.sim_limit_violation_rate = max(
+            self.sim_limit_violation_rate, float(data.get("limit_violation_rate", 0.0))
+        )
+        step_pen = float(data.get("step_max_limit_penetration_rad", 0.0))
+        is_2t = phase in SKILLS and SKILLS[phase][2] == 2
+        if is_2t:
+            self.max_pen_2t = max(self.max_pen_2t, step_pen)
+            self.viol_steps_2t += int(step_pen > 0.0)
+            self.steps_2t += 1
+        else:
+            self.max_pen_1t = max(self.max_pen_1t, step_pen)
+            self.viol_steps_1t += int(step_pen > 0.0)
+            self.steps_1t += 1
+
+    def summary(self) -> dict:
+        if self.samples == 0:
+            return {"samples": 0}
+        return {
+            "samples": int(self.samples),
+            "tripped": bool(self.tripped),
+            "trip_reason": self.trip_reason or None,
+            "pre_trip_voltage_v": self.pre_trip_voltage_v,
+            "bus_i_max_a": round(self.bus_i_max_a, 3) if math.isfinite(self.bus_i_max_a) else None,
+            "bus_i_min_a": round(self.bus_i_min_a, 3) if math.isfinite(self.bus_i_min_a) else None,
+            "v_eff_min_v": round(self.v_eff_min_v, 3) if math.isfinite(self.v_eff_min_v) else None,
+            "v_eff_max_v": round(self.v_eff_max_v, 3) if math.isfinite(self.v_eff_max_v) else None,
+            "max_motor_bus_current_a": round(self.max_motor_bus_current_a, 3),
+            "motor_over10_substeps": int(self.motor_over10_substeps),
+            "regen_overcurrent_substeps_max": int(self.regen_overcurrent_substeps_max),
+            "sim_max_limit_penetration_rad": round(self.sim_max_limit_penetration_rad, 5),
+            "sim_limit_violation_rate": round(self.sim_limit_violation_rate, 6),
+            "tier_a_joint_limits": evaluate_tier_a_limits(
+                self.max_pen_1t,
+                self.viol_steps_1t,
+                self.steps_1t,
+                self.max_pen_2t,
+                self.viol_steps_2t,
+                self.steps_2t,
+            ),
+        }
+
+
 def result_counts(records):
     counts = {}
     for record in records:
@@ -339,13 +498,27 @@ class TrampolineNode(EvaluationNode):
         self.phase = "setup"
         self.tau_peak = np.zeros(MOTOR_COUNT)
         self.tau_samples = 0
+        self.bus_tracker = BusTelemetryTracker()
         self.low_sub = self.create_subscription(LowState, "/lowstate", self.on_low, 1)
         self.cmd_sub = self.create_subscription(LowCmd, "/lowcmd", self.on_cmd, 1)
         self.sport_sub = self.create_subscription(SportModeState, "/sportmodestate", self.on_sport, 1)
+        self.bus_sub = self.create_subscription(
+            RosString, "/unitree_mujoco/bus_telemetry", self.on_bus_telemetry, 1
+        )
 
     def reset_torque_peak(self):
         self.tau_peak = np.zeros(MOTOR_COUNT)
         self.tau_samples = 0
+        self.bus_tracker.reset()
+
+    def on_bus_telemetry(self, msg):
+        try:
+            self.bus_tracker.record(msg.data, phase=self.phase)
+        except Exception:
+            pass
+
+    def bus_summary(self):
+        return self.bus_tracker.summary()
 
     def torque_peak(self):
         """Peak |tau_est| over every LowState, not only 50 Hz trace samples.
@@ -485,6 +658,7 @@ class TrampolineEvaluator(ControllerDriver):
         result = stand_metrics(samples, STAND_NOMINAL, tail_s=STAND_TAIL_S)
         result["stand_time_s"] = self.args.stand_time
         result["torque"] = self.node.torque_peak()
+        result["bus_telemetry"] = self.node.bus_summary()
         return result
 
     @staticmethod
@@ -797,8 +971,59 @@ class TrampolineEvaluator(ControllerDriver):
             "final_position": node.sample["position"],
             "final_q": node.sample["q"],
             "torque": node.torque_peak(),
+            "bus_telemetry": node.bus_summary(),
         })
         return summary
+
+
+def summarize_electrical_and_limits(records: list[dict]) -> dict:
+    """Aggregate bus telemetry and Tier-A joint-limit metrics across all evaluated records."""
+    entries = []
+    for rec in records:
+        if "error_phase" in rec:
+            continue
+        stand_bus = rec.get("stand", {}).get("bus_telemetry")
+        if stand_bus and stand_bus.get("samples", 0) > 0:
+            entries.append(stand_bus)
+        skill_bus = rec.get("bus_telemetry")
+        if skill_bus and skill_bus.get("samples", 0) > 0 and skill_bus is not stand_bus:
+            entries.append(skill_bus)
+    if not entries:
+        return {"samples": 0}
+    trips = [e for e in entries if e.get("tripped")]
+    reasons: dict[str, int] = {}
+    for e in trips:
+        r = str(e.get("trip_reason") or "unknown")
+        reasons[r] = reasons.get(r, 0) + 1
+    pen_1t = 0.0
+    viol_1t = 0
+    steps_1t = 0
+    pen_2t = 0.0
+    viol_2t = 0
+    steps_2t = 0
+    for e in entries:
+        ta = e.get("tier_a_joint_limits", {})
+        t1 = ta.get("stand_hop_1turn", {})
+        t2 = ta.get("2turn", {})
+        pen_1t = max(pen_1t, float(t1.get("max_limit_penetration_rad", 0.0)))
+        viol_1t += int(t1.get("limit_violation_steps", 0))
+        steps_1t += int(t1.get("samples", 0))
+        pen_2t = max(pen_2t, float(t2.get("max_limit_penetration_rad", 0.0)))
+        viol_2t += int(t2.get("limit_violation_steps", 0))
+        steps_2t += int(t2.get("samples", 0))
+    return {
+        "entries": len(entries),
+        "samples": sum(int(e.get("samples", 0)) for e in entries),
+        "bus_trip_rate": round(len(trips) / float(len(entries)), 4),
+        "trip_reasons": reasons,
+        "bus_i_max_a": max((e["bus_i_max_a"] for e in entries if e.get("bus_i_max_a") is not None), default=None),
+        "bus_i_min_a": min((e["bus_i_min_a"] for e in entries if e.get("bus_i_min_a") is not None), default=None),
+        "v_eff_min_v": min((e["v_eff_min_v"] for e in entries if e.get("v_eff_min_v") is not None), default=None),
+        "v_eff_max_v": max((e["v_eff_max_v"] for e in entries if e.get("v_eff_max_v") is not None), default=None),
+        "max_motor_bus_current_a": max((float(e.get("max_motor_bus_current_a", 0.0)) for e in entries), default=0.0),
+        "motor_over10_substeps_max": max((int(e.get("motor_over10_substeps", 0)) for e in entries), default=0),
+        "tier_a_joint_limits": evaluate_tier_a_limits(pen_1t, viol_1t, steps_1t, pen_2t, viol_2t, steps_2t),
+    }
 
 
 def main():
@@ -819,6 +1044,7 @@ def main():
     p.add_argument("--require-energy-height", action="store_true",
                    help="retry the initial hop until its apex is within 0.1 m, like training")
     p.add_argument("--height", type=positive_float, default=1.3)
+    p.add_argument("--v-bus", type=float, default=None, help="recorded DC bus open-circuit voltage V_oc (V)")
     p.add_argument("--stand-time", type=positive_float, default=3.)
     p.add_argument("--settle-time", type=positive_float, default=3.)
     p.add_argument("--reset-ready-timeout", type=positive_float, default=10.0)
@@ -889,7 +1115,9 @@ def main():
             evaluator.pulse(KEY_SELECT)
             node.set_command()
         summary = {"ros_domain": domain, "arguments": {**vars(args), "output": str(args.output)},
-                   "records": records, "counts": result_counts(records), "error": error}
+                   "records": records, "counts": result_counts(records),
+                   "electrical_and_limits": summarize_electrical_and_limits(records),
+                   "error": error}
         (args.output / "summary.json").write_text(json.dumps(summary, indent=2)+"\n")
         node.destroy_node()
         rclpy.shutdown()

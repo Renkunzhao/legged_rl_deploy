@@ -347,3 +347,61 @@ def test_stand_mirror_pairs_are_checked_without_averaging():
     assert not result["success"]
     assert "pose_mirror" in result["failures"]
     assert result["mirror_error_worst"][0] > 0.2
+
+
+def test_bus_telemetry_tracker_and_tier_a_gates():
+    tracker = ev.BusTelemetryTracker()
+    # Setup / reset phase frames must be ignored.
+    tracker.record(
+        {"valid": True, "tripped": True, "trip_reason": "ovp", "total_current_a": -99.0},
+        phase="reset",
+    )
+    assert tracker.samples == 0
+
+    tracker.record(
+        {
+            "valid": True,
+            "tripped": False,
+            "voltage_v": 32.1,
+            "total_current_a": 40.0,
+            "max_motor_bus_current_a": 9.5,
+            "motor_over10_substeps": 0,
+            "step_max_limit_penetration_rad": 0.0,
+        },
+        phase="hop",
+    )
+    tracker.record(
+        {
+            "valid": True,
+            "tripped": True,
+            "trip_reason": "regen_overcurrent_debounce",
+            "pre_trip_voltage_v": 32.9,
+            "raw_current_a": -16.5,
+            "max_motor_bus_current_a": 12.2,
+            "motor_over10_substeps": 4,
+            "step_max_limit_penetration_rad": 0.022,
+        },
+        phase="back-2",
+    )
+    s = tracker.summary()
+    assert s["samples"] == 2
+    assert s["tripped"]
+    assert s["trip_reason"] == "regen_overcurrent_debounce"
+    assert s["pre_trip_voltage_v"] == 32.9
+    assert s["bus_i_max_a"] == 40.0
+    assert s["bus_i_min_a"] == -16.5
+    assert s["max_motor_bus_current_a"] == 12.2
+    assert s["motor_over10_substeps"] == 4
+    ta = s["tier_a_joint_limits"]
+    assert ta["stand_hop_1turn"]["gate"] == "green"
+    assert ta["2turn"]["gate"] == "red"  # 1/1 violating step => rate 1.0 > 0.002
+    assert ta["overall_gate"] == "red"
+
+    pass_2t = ev.evaluate_tier_a_limits(0.010, 0, 1000, 0.020, 1, 1000)
+    assert pass_2t["stand_hop_1turn"]["gate"] == "green"
+    assert pass_2t["2turn"]["gate"] == "green"
+    assert pass_2t["overall_gate"] == "green"
+
+    yellow_1t = ev.evaluate_tier_a_limits(0.018, 1, 1000, 0.010, 0, 1000)
+    assert yellow_1t["stand_hop_1turn"]["gate"] == "yellow"
+    assert yellow_1t["overall_gate"] == "yellow"
