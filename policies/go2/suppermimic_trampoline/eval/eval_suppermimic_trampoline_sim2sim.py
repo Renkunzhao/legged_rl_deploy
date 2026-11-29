@@ -74,21 +74,23 @@ DIRECTION_AXIS_BODY: dict[str, tuple[float, float, float]] = {
 }
 
 # Hardware joint order: FR, FL, RR, RL; each leg is (hip, thigh, calf).
+# 2026-11-29 user-confirmed: hip tightened from URDF +-60 deg (+-1.0472) to official Go2 +-48 deg (+-0.83776),
+# pending urgent real-robot mechanical stop verification.
 GO2_JOINT_LIMIT_LO_HW = np.asarray(
   [
-    -1.0472, -1.5708, -2.7227,  # FR
-    -1.0472, -1.5708, -2.7227,  # FL
-    -1.0472, -0.5236, -2.7227,  # RR
-    -1.0472, -0.5236, -2.7227,  # RL
+    -0.83776, -1.5708, -2.7227,  # FR
+    -0.83776, -1.5708, -2.7227,  # FL
+    -0.83776, -0.5236, -2.7227,  # RR
+    -0.83776, -0.5236, -2.7227,  # RL
   ],
   dtype=np.float64,
 )
 GO2_JOINT_LIMIT_HI_HW = np.asarray(
   [
-    1.0472, 3.4907, -0.83776,   # FR
-    1.0472, 3.4907, -0.83776,   # FL
-    1.0472, 4.5379, -0.83776,   # RR
-    1.0472, 4.5379, -0.83776,   # RL
+    0.83776, 3.4907, -0.83776,   # FR
+    0.83776, 3.4907, -0.83776,   # FL
+    0.83776, 4.5379, -0.83776,   # RR
+    0.83776, 4.5379, -0.83776,   # RL
   ],
   dtype=np.float64,
 )
@@ -100,14 +102,21 @@ GO2_JOINT_NAMES_HW = (
 )
 KT_HW = np.asarray([0.63895, 0.63895, 1.2248] * 4, dtype=np.float64)  # 建议值，未经用户确认
 R_EQ_OHM = 0.2290
-TIER_A_GREEN_RAD = 0.015
-TIER_A_GREEN_RATE = 0.001
-TIER_A_RED_RAD = 0.025
-TIER_A_RED_RATE = 0.002
+# Scheme 1 gate (2026-11-29 user-confirmed principle: zero penetration + absorb +-0.025 rad encoder_bias;
+# nominal green/yellow clearance split 0.050 / 0.030 rad adopted provisionally per 2026-11-29 user
+# approval, NOT locked, pending real-robot 12-joint limit & encoder_bias measurement).
+SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD = 0.050  # 暂按此值执行，不锁死，待实物测量后复核
+SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD = 0.030  # 暂按此值执行，不锁死，待实物测量后复核
+SCHEME1_PENETRATION_TOL_RAD = 1e-6
 
 
-def compute_electrical_and_limit_telemetry(samples: list[dict[str, Any]]) -> dict[str, Any]:
-  """Score /lowstate DC-bus electrical, single-motor 10 A, and Tier-A joint-limit gates."""
+def compute_electrical_and_limit_telemetry(
+  samples: list[dict[str, Any]],
+  *,
+  worst_case_bias: bool = False,
+) -> dict[str, Any]:
+  """Score /lowstate DC-bus electrical, single-motor 10 A, and Scheme 1 joint-limit gates."""
+  scheme_name = "scheme1_worst_bias" if worst_case_bias else "scheme1_nominal"
   if not samples:
     return {
       "bus_tripped": False,
@@ -119,9 +128,12 @@ def compute_electrical_and_limit_telemetry(samples: list[dict[str, Any]]) -> dic
       "max_single_motor_ibus_a": 0.0,
       "max_single_motor_cont_gt10a_s": 0.0,
       "max_limit_penetration_rad": 0.0,
+      "min_limit_clearance_rad": 0.0,
       "limit_violation_rate": 0.0,
       "limit_gate_tier_a": "green",
+      "limit_gate_scheme": scheme_name,
       "worst_limit_joint": None,
+      "worst_clearance_joint": None,
     }
 
   q = np.asarray([s["q"] for s in samples], dtype=np.float64)
@@ -131,20 +143,25 @@ def compute_electrical_and_limit_telemetry(samples: list[dict[str, Any]]) -> dic
   dt_arr = np.maximum(np.diff(ts, prepend=ts[0] - 0.02), 0.0)
   dt_arr[0] = float(np.median(dt_arr[1:])) if dt_arr.size > 1 else 0.02
 
-  pen = np.maximum(
-    np.maximum(GO2_JOINT_LIMIT_LO_HW[None, :] - q, q - GO2_JOINT_LIMIT_HI_HW[None, :]),
-    0.0,
-  )
-  per_joint_max = pen.max(axis=0)
-  max_pen = float(per_joint_max.max())
-  viol_rate = float((pen.max(axis=1) > 1e-6).mean())
-  worst_idx = int(np.argmax(per_joint_max))
-  if max_pen <= TIER_A_GREEN_RAD and viol_rate <= TIER_A_GREEN_RATE:
-    tier = "green"
-  elif max_pen <= TIER_A_RED_RAD and viol_rate <= TIER_A_RED_RATE:
-    tier = "yellow"
+  clr = np.minimum(q - GO2_JOINT_LIMIT_LO_HW[None, :], GO2_JOINT_LIMIT_HI_HW[None, :] - q)
+  pen = np.maximum(-clr, 0.0)
+  per_joint_max_pen = pen.max(axis=0)
+  per_joint_min_clr = clr.min(axis=0)
+  max_pen = float(per_joint_max_pen.max())
+  min_clr = float(per_joint_min_clr.min())
+  viol_rate = float((pen.max(axis=1) > SCHEME1_PENETRATION_TOL_RAD).mean())
+  worst_pen_idx = int(np.argmax(per_joint_max_pen))
+  worst_clr_idx = int(np.argmin(per_joint_min_clr))
+  if worst_case_bias:
+    tier = "green" if max_pen <= SCHEME1_PENETRATION_TOL_RAD else "red"
   else:
-    tier = "red"
+    if max_pen > SCHEME1_PENETRATION_TOL_RAD or min_clr < SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD:
+      tier = "red"
+    elif min_clr < SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD:
+      tier = "yellow"
+    else:
+      tier = "green"
+  worst_idx = worst_pen_idx if max_pen > SCHEME1_PENETRATION_TOL_RAD else worst_clr_idx
 
   has_bus = any("power_v" in s for s in samples)
   if has_bus:
@@ -188,9 +205,16 @@ def compute_electrical_and_limit_telemetry(samples: list[dict[str, Any]]) -> dic
     "max_single_motor_ibus_a": round(max_single_mot, 2),
     "max_single_motor_cont_gt10a_s": round(max_cont_s, 3),
     "max_limit_penetration_rad": round(max_pen, 5),
+    "min_limit_clearance_rad": round(min_clr, 5),
     "limit_violation_rate": round(viol_rate, 5),
     "limit_gate_tier_a": tier,
-    "worst_limit_joint": GO2_JOINT_NAMES_HW[worst_idx] if max_pen > 1e-6 else None,
+    "limit_gate_scheme": scheme_name,
+    "worst_limit_joint": (
+      GO2_JOINT_NAMES_HW[worst_idx]
+      if (max_pen > SCHEME1_PENETRATION_TOL_RAD or tier != "green")
+      else None
+    ),
+    "worst_clearance_joint": GO2_JOINT_NAMES_HW[worst_clr_idx],
   }
 
 # Hardware joint order: FR, FL, RR, RL; each leg is hip, thigh, calf.
