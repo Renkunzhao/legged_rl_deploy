@@ -133,6 +133,8 @@ private:
   std::vector<float> velocity_rate_limit_;
   float support_width_command_ = 0.0f;
   std::vector<float> trampoline_command_{0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+  // joystick_buttons with params.latch=true: a button stays 1 after its first press until reset().
+  std::vector<float> joystick_latch_;
   std::vector<float> trampoline_heights_;
   // State for gait_phase_2 reset-on-motion behavior.
   bool gait_phase_motion_active_ = false;

@@ -168,6 +168,7 @@ void PolicySlot::reset(const LeggedState& state) {
   std::fill(obs_now_.begin(), obs_now_.end(), 0.0f);
   std::fill(velocity_command_.begin(), velocity_command_.end(), 0.0f);
   trampoline_command_ = {0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+  std::fill(joystick_latch_.begin(), joystick_latch_.end(), 0.0f);
   for (auto& now : term_now_) std::fill(now.begin(), now.end(), 0.0f);
   for (auto& hist : term_hist_) hist.clear();
   policy_step_cnt_ = 0;
@@ -644,6 +645,18 @@ void PolicySlot::assembleObsFrame(const LeggedState& state,
           throw std::runtime_error("[PolicySlot:" + name_ +
                                    "] Unknown joystick button: " + keys[i]);
         v[i] = btn.pressed ? 1.0f : 0.0f;
+      }
+      // Optional latch: once a key was seen pressed it stays 1 until the policy is reset
+      // (START). Used by max_hop so one tap of A keeps the hop command; the default (no
+      // latch) keeps the held-button behaviour of existing configs.
+      if (term.params["latch"] && term.params["latch"].as<bool>()) {
+        if (joystick_latch_.size() != keys.size()) {
+          joystick_latch_.assign(keys.size(), 0.0f);
+        }
+        for (size_t i = 0; i < keys.size(); ++i) {
+          joystick_latch_[i] = std::max(joystick_latch_[i], v[i]);
+          v[i] = joystick_latch_[i];
+        }
       }
 
     } else if (term.name == "gait_phase_2") {
