@@ -52,25 +52,32 @@ THIGH_IDX = np.array([1, 4, 7, 10], dtype=int)
 CALF_IDX = np.array([2, 5, 8, 11], dtype=int)
 HIP_THIGH_IDX = np.array([0, 1, 3, 4, 6, 7, 9, 10], dtype=int)
 
-# Joint mechanical ranges from go2.xml / go2_trampoline.xml (hw order FR, FL, RR, RL).
+# Joint mechanical ranges from go2_trampoline.xml (hw order FR, FL, RR, RL).
+# 2026-11-29 user-confirmed: hip tightened from URDF +-60 deg (+-1.0472) to official Go2 +-48 deg (+-0.83776),
+# pending urgent real-robot mechanical stop verification.
 Q_LOW_HW = np.array(
   [
-    -1.0472, -1.5708, -2.7227,  # FR
-    -1.0472, -1.5708, -2.7227,  # FL
-    -1.0472, -0.5236, -2.7227,  # RR
-    -1.0472, -0.5236, -2.7227,  # RL
+    -0.83776, -1.5708, -2.7227,  # FR
+    -0.83776, -1.5708, -2.7227,  # FL
+    -0.83776, -0.5236, -2.7227,  # RR
+    -0.83776, -0.5236, -2.7227,  # RL
   ],
   dtype=float,
 )
 Q_HIGH_HW = np.array(
   [
-    1.0472, 3.4907, -0.83776,  # FR
-    1.0472, 3.4907, -0.83776,  # FL
-    1.0472, 4.5379, -0.83776,  # RR
-    1.0472, 4.5379, -0.83776,  # RL
+    0.83776, 3.4907, -0.83776,  # FR
+    0.83776, 3.4907, -0.83776,  # FL
+    0.83776, 4.5379, -0.83776,  # RR
+    0.83776, 4.5379, -0.83776,  # RL
   ],
   dtype=float,
 )
+# Scheme 1 gate (2026-11-29 user-confirmed principle: zero penetration + absorb +-0.025 rad encoder_bias;
+# exact nominal green/yellow clearance split 0.050 / 0.030 rad remains 建议值，未经用户确认).
+SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD = 0.050  # 建议值，未经用户确认
+SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD = 0.030  # 建议值，未经用户确认
+SCHEME1_PENETRATION_TOL_RAD = 1.0e-6
 KT_HW = np.array([0.63895, 0.63895, 1.2248] * 4, dtype=float)
 FOOT_RADIUS_M = 0.022
 AIRBORNE_FOOT_FORCE_SUM_MAX = 8.0
@@ -161,13 +168,25 @@ def parse_simulator_trip_events(sim_log_path: Path) -> list[dict[str, Any]]:
   return events
 
 
-def _limit_gate_tier(max_pen_rad: float, viol_rate: float) -> str:
-  """Tier-A deploy joint-limit exceedance gate (2026-11-27 user-confirmed §3.2)."""
-  if max_pen_rad <= 0.015 and viol_rate <= 0.001:
-    return "green"
-  if max_pen_rad > 0.025 or viol_rate > 0.002:
+def _limit_gate_tier(
+  max_pen_rad: float,
+  min_clearance_rad: float | None,
+  *,
+  worst_case_bias: bool = False,
+) -> str:
+  """Scheme 1 deploy joint-limit gate (2026-11-29 user-confirmed §3.2; 0.050/0.030 rad 建议值)."""
+  if float(max_pen_rad) > SCHEME1_PENETRATION_TOL_RAD:
     return "red"
-  return "yellow"
+  if worst_case_bias:
+    return "green"
+  if min_clearance_rad is None or not math.isfinite(float(min_clearance_rad)):
+    return "red"
+  clr = float(min_clearance_rad)
+  if clr < SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD:
+    return "red"
+  if clr < SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD:
+    return "yellow"
+  return "green"
 
 
 def extract_flights_and_score(
@@ -330,6 +349,8 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.dq_peak = np.zeros(MOTOR_COUNT, dtype=float)
       self.limit_pen_max = 0.0
       self.limit_pen_by_joint = np.zeros(MOTOR_COUNT, dtype=float)
+      self.limit_clearance_min = float("inf")
+      self.limit_clearance_by_joint = np.full(MOTOR_COUNT, float("inf"), dtype=float)
       self.limit_violated_samples = 0
       self.power_v_max = float("-inf")
       self.power_v_min = float("inf")
@@ -351,16 +372,30 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.tlm_motor_ibus_max = 0.0
       self.tlm_motor_over10_substeps_max = 0
       self.tlm_limit_pen_max = 0.0
+      self.tlm_limit_clearance_min = float("inf")
       self.tlm_limit_viol_rate = 0.0
 
     def low_summary(self) -> dict[str, Any]:
       n = max(1, self.low_samples)
       has_tlm = self.bus_tlm_samples > 0
       low_pen_max = float(self.limit_pen_max) if self.low_samples else None
+      low_clr_min = (
+        float(self.limit_clearance_min)
+        if self.low_samples and math.isfinite(self.limit_clearance_min)
+        else None
+      )
       low_viol_rate = (self.limit_violated_samples / n) if self.low_samples else None
-      eff_pen = self.tlm_limit_pen_max if has_tlm else self.limit_pen_max
+      eff_pen = max(self.tlm_limit_pen_max, self.limit_pen_max) if has_tlm else self.limit_pen_max
+      if has_tlm and math.isfinite(self.tlm_limit_clearance_min):
+        eff_clr: float | None = (
+          min(self.tlm_limit_clearance_min, low_clr_min)
+          if low_clr_min is not None
+          else float(self.tlm_limit_clearance_min)
+        )
+      else:
+        eff_clr = low_clr_min
       eff_viol = self.tlm_limit_viol_rate if has_tlm else (self.limit_violated_samples / n)
-      gate_tier = _limit_gate_tier(eff_pen, eff_viol) if (has_tlm or self.low_samples) else None
+      gate_tier = _limit_gate_tier(eff_pen, eff_clr, worst_case_bias=False) if (has_tlm or self.low_samples) else None
       v_min_eff = (
         round(float(self.tlm_v_eff_min), 3)
         if has_tlm and math.isfinite(self.tlm_v_eff_min)
@@ -380,9 +415,12 @@ def run_ros_session(args: argparse.Namespace) -> int:
         "max_vel_thigh_rad_s": round(float(self.dq_peak[THIGH_IDX].max()), 2) if self.low_samples else None,
         "max_vel_calf_rad_s": round(float(self.dq_peak[CALF_IDX].max()), 2) if self.low_samples else None,
         "max_limit_penetration_rad": round(float(eff_pen), 4) if (has_tlm or self.low_samples) else None,
+        "min_limit_clearance_rad": round(float(eff_clr), 4) if eff_clr is not None else None,
         "limit_violation_step_frac": round(float(eff_viol), 5) if (has_tlm or self.low_samples) else None,
         "limit_gate_tier": gate_tier,
+        "limit_gate_scheme": "scheme1_nominal" if gate_tier is not None else None,
         "max_joint_limit_penetration_rad": round(low_pen_max, 4) if low_pen_max is not None else None,
+        "min_joint_limit_clearance_rad": round(low_clr_min, 4) if low_clr_min is not None else None,
         "limit_violation_rate": round(float(low_viol_rate), 5) if low_viol_rate is not None else None,
         "lowstate_power_v_min": round(float(self.power_v_min), 3) if self.low_samples else None,
         "lowstate_power_v_max": round(float(self.power_v_max), 3) if self.low_samples else None,
@@ -434,6 +472,10 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.tlm_limit_pen_max = max(
         self.tlm_limit_pen_max, float(tlm.get("max_limit_penetration_rad", 0.0))
       )
+      if "min_limit_clearance_rad" in tlm and tlm["min_limit_clearance_rad"] is not None:
+        self.tlm_limit_clearance_min = min(
+          self.tlm_limit_clearance_min, float(tlm["min_limit_clearance_rad"])
+        )
       self.tlm_limit_viol_rate = float(tlm.get("limit_violation_rate", self.tlm_limit_viol_rate))
 
     def _on_low(self, msg: LowState) -> None:
@@ -449,12 +491,17 @@ def run_ros_session(args: argparse.Namespace) -> int:
       self.tau_peak = np.maximum(self.tau_peak, np.abs(tau))
       self.dq_peak = np.maximum(self.dq_peak, np.abs(dq))
 
-      pen = np.maximum(np.maximum(Q_LOW_HW - q, q - Q_HIGH_HW), 0.0)
+      clr = np.minimum(q - Q_LOW_HW, Q_HIGH_HW - q)
+      pen = np.maximum(-clr, 0.0)
+      min_clr = float(np.min(clr))
+      if min_clr < self.limit_clearance_min:
+        self.limit_clearance_min = min_clr
+      self.limit_clearance_by_joint = np.minimum(self.limit_clearance_by_joint, clr)
       max_pen = float(np.max(pen))
       if max_pen > self.limit_pen_max:
         self.limit_pen_max = max_pen
       self.limit_pen_by_joint = np.maximum(self.limit_pen_by_joint, pen)
-      if max_pen > 1.0e-4:
+      if max_pen > SCHEME1_PENETRATION_TOL_RAD:
         self.limit_violated_samples += 1
 
       pv = float(msg.power_v)
@@ -621,6 +668,10 @@ def run_ros_session(args: argparse.Namespace) -> int:
         self.enter_policy_in_wait(wait_hold_s)
         self.node.phase = "max_hop"
         self.node.set_command(keys=KEY_A, ly=0.0)
+        if getattr(self.args, "tap_a", False):
+          # Operator taps A once and lets go (latched joystick_buttons configs).
+          self.node.pump(self.args.button_hold)
+          self.node.set_command(keys=0, ly=0.0)
       else:
         self.node.phase = "max_hop"
         self.enter_policy_with_hop()
@@ -646,6 +697,11 @@ def run_ros_session(args: argparse.Namespace) -> int:
           break
         s = self.node.sample
         st = float(s["t"])
+        release_s = getattr(self.args, "release_hop_after_s", None)
+        if release_s is not None and self.node.phase == "max_hop" and st - start_t >= release_s:
+          # Operator lets go of A: the joystick_buttons term returns to WAIT_COMMAND.
+          self.node.phase = "released"
+          self.node.set_command(keys=0, ly=0.0)
         if st > last_t:
           last_t = st
           samples.append(s.copy())
@@ -862,6 +918,10 @@ def _run_one_stack(
     ]
     if args.bus_voltage is not None:
       eval_cmd.extend(["--bus-voltage", str(args.bus_voltage)])
+    if getattr(args, "tap_a", False):
+      eval_cmd.append("--tap-a")
+    if getattr(args, "release_hop_after_s", None) is not None:
+      eval_cmd.extend(["--release-hop-after-s", str(args.release_hop_after_s)])
     subprocess.run(eval_cmd, cwd=str(WS_DIR), env=env, check=False)
   finally:
     _stop_proc_group(ctl_proc)
@@ -934,6 +994,17 @@ def main() -> None:
     type=float,
     default=None,
     help="Override unitree_mujoco --motor-bus-voltage <V> (e.g. 32.25 / 30.5 / 28.8).",
+  )
+  p.add_argument(
+    "--release-hop-after-s",
+    type=float,
+    default=None,
+    help="Release KEY_A this many seconds after the hop window starts (WAIT_COMMAND again), to test stopping.",
+  )
+  p.add_argument(
+    "--tap-a",
+    action="store_true",
+    help="Tap KEY_A once (button-hold seconds) instead of holding it; for latched joystick_buttons configs.",
   )
   p.add_argument("--settle-time", type=positive_float, default=2.6)
   p.add_argument("--reset-ready-timeout", type=positive_float, default=15.0)

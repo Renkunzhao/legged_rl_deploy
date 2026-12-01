@@ -1,0 +1,54 @@
+# Go2 MaxHop l1 joint-vel noise A/B arm n03, checkpoint 5498 (v4.1 4999 + 500 iters), seed 42, source abd5703. Tap A for continuous hopping.
+llc_config_file: src/unitree_lowlevel/config/go2.yaml
+ll_dt: 0.002
+clip_final_tau: false
+enable_torque_clip: false
+
+policy:
+  backend: ort
+  model_path: src/legged_rl_deploy/policies/go2/trampoline/policy_max_hop_l1_noise_n03_2ms_s42_5498.onnx
+  input_dim: 1046
+  output_dim: 12
+  policy_dt: 0.02
+  # Policy: FL, FR, RL, RR; hardware: FR, FL, RR, RL (hip/thigh/calf).
+  joint_ids_map: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
+  stiffness: [17.6918024551, 17.6918024551, 65.2190605706, 17.6918024551, 17.6918024551, 65.2190605706, 17.6918024551, 17.6918024551, 65.2190605706, 17.6918024551, 17.6918024551, 65.2190605706]
+  damping: [1.1262951252, 1.1262951252, 4.1519743494, 1.1262951252, 1.1262951252, 4.1519743494, 1.1262951252, 1.1262951252, 4.1519743494, 1.1262951252, 1.1262951252, 4.1519743494]
+
+  actions:
+    JointPositionAction:
+      process_order: [scale, offset]
+      scale: [0.3349008681, 0.3349008681, 0.1741438760, 0.3349008681, 0.3349008681, 0.1741438760, 0.3349008681, 0.3349008681, 0.1741438760, 0.3349008681, 0.3349008681, 0.1741438760]
+      offset: [-0.1, 0.9, -1.8, 0.1, 0.9, -1.8, -0.1, 0.9, -1.8, 0.1, 0.9, -1.8]
+
+  observations:
+    # Term-major, oldest first, first frame repeated on reset (mjlab CircularBuffer).
+    # Normalization is embedded in ONNX. No observation scaling except q offset.
+    terms:
+      # WAIT_COMMAND = [0,0,0,1,0,0,0,0,0,0] when A=0; MAX_HOP_COMMAND = [0,0,0,0,1,0,0,0,0,0] when A=1.
+      joystick_buttons:
+        params:
+          keys: [A, A, A, A, A, A, A, A, A, A]
+          latch: true  # one tap of A keeps MAX_HOP_COMMAND until START resets the policy
+        length: 20
+        process_order: [scale, offset]
+        scale: [0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        offset: [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      projected_gravity:
+        length: 20
+      base_ang_vel_B:
+        length: 20
+      joint_pos:
+        length: 20
+        process_order: [offset]
+        offset: [0.1, -0.9, 1.8, -0.1, -0.9, 1.8, 0.1, -0.9, 1.8, -0.1, -0.9, 1.8]
+      joint_vel:
+        length: 20
+      last_action:
+        length: 20
+        process_order: [clip]
+        min: -100.0
+        max: 100.0
+      constants:
+        params:
+          vec: [0, 0, 0, 0, 0, 0]  # hidden trampoline properties, no history
