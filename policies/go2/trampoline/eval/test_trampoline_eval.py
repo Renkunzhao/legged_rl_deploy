@@ -350,13 +350,20 @@ def test_stand_mirror_pairs_are_checked_without_averaging():
 
 
 def test_bus_telemetry_tracker_and_tier_a_gates():
+    # Official Go2 hip hard limits tightened to +-48 deg (+-0.83776 rad).
+    for idx in (0, 3, 6, 9):
+        assert math.isclose(ev.Q_LOW_HW[idx], -0.83776, abs_tol=1e-5)
+        assert math.isclose(ev.Q_HIGH_HW[idx], 0.83776, abs_tol=1e-5)
+
     tracker = ev.BusTelemetryTracker()
     # Setup / reset phase frames must be ignored.
     tracker.record(
         {"valid": True, "tripped": True, "trip_reason": "ovp", "total_current_a": -99.0},
         phase="reset",
     )
+    tracker.record_lowstate([0.95, 0.9, -1.8] * 4, phase="reset")
     assert tracker.samples == 0
+    assert tracker.low_steps_1t == 0
 
     tracker.record(
         {
@@ -367,6 +374,8 @@ def test_bus_telemetry_tracker_and_tier_a_gates():
             "max_motor_bus_current_a": 9.5,
             "motor_over10_substeps": 0,
             "step_max_limit_penetration_rad": 0.0,
+            "step_min_limit_clearance_rad": 0.062,
+            "min_limit_clearance_rad": 0.062,
         },
         phase="hop",
     )
@@ -380,6 +389,8 @@ def test_bus_telemetry_tracker_and_tier_a_gates():
             "max_motor_bus_current_a": 12.2,
             "motor_over10_substeps": 4,
             "step_max_limit_penetration_rad": 0.022,
+            "step_min_limit_clearance_rad": -0.022,
+            "min_limit_clearance_rad": -0.022,
         },
         phase="back-2",
     )
@@ -392,16 +403,51 @@ def test_bus_telemetry_tracker_and_tier_a_gates():
     assert s["bus_i_min_a"] == -16.5
     assert s["max_motor_bus_current_a"] == 12.2
     assert s["motor_over10_substeps"] == 4
+    assert math.isclose(s["sim_min_limit_clearance_rad"], -0.022, abs_tol=1e-5)
     ta = s["tier_a_joint_limits"]
+    assert ta["scheme"] == "scheme1_nominal"
     assert ta["stand_hop_1turn"]["gate"] == "green"
-    assert ta["2turn"]["gate"] == "red"  # 1/1 violating step => rate 1.0 > 0.002
+    assert math.isclose(ta["stand_hop_1turn"]["min_limit_clearance_rad"], 0.062, abs_tol=1e-5)
+    assert ta["2turn"]["gate"] == "red"
+    assert ta["2turn"]["worst_bias_gate"] == "red"
     assert ta["overall_gate"] == "red"
 
-    pass_2t = ev.evaluate_tier_a_limits(0.010, 0, 1000, 0.020, 1, 1000)
-    assert pass_2t["stand_hop_1turn"]["gate"] == "green"
-    assert pass_2t["2turn"]["gate"] == "green"
-    assert pass_2t["overall_gate"] == "green"
+    # LowState fallback detects hip penetration past +-0.83776 even below old +-1.0472.
+    low_tracker = ev.BusTelemetryTracker()
+    low_tracker.record_lowstate([0.78, 0.9, -1.8] * 4, phase="hop")  # clearance 0.05776 >= 0.050 -> green
+    assert low_tracker.summary()["tier_a_joint_limits"]["stand_hop_1turn"]["gate"] == "green"
+    low_tracker.record_lowstate([0.85, 0.9, -1.8] * 4, phase="left-2")  # pen 0.01224 > 0 -> red
+    ls = low_tracker.summary()["tier_a_joint_limits"]
+    assert ls["2turn"]["gate"] == "red"
+    assert ls["2turn"]["max_limit_penetration_rad"] > 0.012
+    assert ls["overall_gate"] == "red"
 
-    yellow_1t = ev.evaluate_tier_a_limits(0.018, 1, 1000, 0.010, 0, 1000)
+    # Scheme 1 nominal & worst-case bias unit checks.
+    pass_all = ev.evaluate_tier_a_limits(0.0, 0, 1000, 0.0, 0, 1000, min_clr_1t=0.055, min_clr_2t=0.050)
+    assert pass_all["stand_hop_1turn"]["gate"] == "green"
+    assert pass_all["2turn"]["gate"] == "green"
+    assert pass_all["overall_gate"] == "green"
+
+    yellow_1t = ev.evaluate_tier_a_limits(0.0, 0, 1000, 0.0, 0, 1000, min_clr_1t=0.035, min_clr_2t=0.060)
     assert yellow_1t["stand_hop_1turn"]["gate"] == "yellow"
     assert yellow_1t["overall_gate"] == "yellow"
+
+    red_small_clr = ev.evaluate_tier_a_limits(0.0, 0, 1000, 0.0, 0, 1000, min_clr_1t=0.025, min_clr_2t=0.060)
+    assert red_small_clr["stand_hop_1turn"]["gate"] == "red"
+    assert red_small_clr["stand_hop_1turn"]["worst_bias_gate"] == "green"
+    assert red_small_clr["overall_gate"] == "red"
+
+    red_any_pen = ev.evaluate_tier_a_limits(0.002, 1, 1000, 0.0, 0, 1000, min_clr_1t=-0.002, min_clr_2t=0.060)
+    assert red_any_pen["stand_hop_1turn"]["gate"] == "red"
+    assert red_any_pen["stand_hop_1turn"]["worst_bias_gate"] == "red"
+
+    wb_pass = ev.evaluate_tier_a_limits(
+        0.0, 0, 1000, 0.0, 0, 1000, min_clr_1t=0.005, min_clr_2t=0.002, worst_case_bias=True
+    )
+    assert wb_pass["scheme"] == "scheme1_worst_bias"
+    assert wb_pass["overall_gate"] == "green"
+
+    # Aggregation across records preserves minimum clearance.
+    agg = ev.summarize_electrical_and_limits([{"stand": {"bus_telemetry": s}, "bus_telemetry": low_tracker.summary()}])
+    assert math.isclose(agg["tier_a_joint_limits"]["stand_hop_1turn"]["min_limit_clearance_rad"], 0.05776, abs_tol=1e-4)
+    assert agg["tier_a_joint_limits"]["overall_gate"] == "red"

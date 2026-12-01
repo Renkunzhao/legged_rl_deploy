@@ -99,6 +99,29 @@ cd /home/rkz/code/unitree_ws
 曾试验「待命时运行站姿策略以填充真实 `last_action_`/history」，2 ms 实测（2026-11-11）
 把首个 hop 顶点压到约 0.95 m、entry hop 普遍失败，该实验已放弃。
 
+## max_hop 连续最高跳（L1 蹦床，实机流程，2026-11-29）
+
+配置 `config_max_hop_l1.yaml`，策略为 `policy_max_hop_l1_v41_2ms_s42_3000.onnx`（训练仓库 `aeace38`，L1 v4.1 第 3000/5000 轮；训完后只需把 `model_path` 换成终局 ONNX）。
+
+```bash
+cd /home/rkz/code/unitree_ws
+./src/legged_rl_deploy/scripts/run.sh lo jazzy \
+  ros2 run legged_rl_deploy legged_rl_deploy_node lo \
+  src/legged_rl_deploy/policies/go2/trampoline/config_max_hop_l1.yaml
+```
+
+| 步骤 | 操作 | 说明 |
+| --- | --- | --- |
+| 1 | `L2+A` | 低层 FixStand 站起 |
+| 2 | `START` | 策略接管，处于等待指令（WAIT）。v4.1 训练时 WAIT 就由策略控制（`policy_wait`），可以站任意时长 |
+| 3 | **按一下 `A` 再松开** | 指令锁存为连续跳，松手不会停 |
+| 4 | 停止：`SELECT` 回低层 FixStand，紧急时 `L2+B` | 策略没有学过"停跳站稳"，**不要靠松开 A 停**；本配置下松开 A 也不会停 |
+
+- 锁存由 `joystick_buttons.params.latch: true` 实现（`policy_slot.cpp`，2026-11-29 新增，默认关闭，不影响其他配置）。按 `START` 让策略复位时锁存一并清零。
+- 未锁存（旧行为）时松开 A，指令会回到 WAIT：这在训练中从未出现，C++ sim2sim 中第 10 s 松手的 4 局全部摔倒。
+- 只在蹦床上用：本策略只在 L1 蹦床上训练过。
+- 仿真校验记录：`unitree_ws/results/trampoline/max_hop_l1_hw_prep_20261129/`（视频索引 `videos/README.md`）；训练仓库 `doc/experiments/qz_maxhop_v41_20261129/README.md`。
+
 ## 手柄指令
 
 | 按键 | 指令 |

@@ -791,3 +791,12 @@ ctest --test-dir build/unitree_mujoco --output-on-failure
 
 16 项测角/站姿/链路单测和 23 项 MuJoCo 场景/执行器检查通过。本次只改 Python
 评测器、XML/YAML 和文档，没有改 C++ 源码，因此未重新编译三个包。
+
+## `max_hop` v4 刚地 C++ sim2sim：WAIT 阶段语义不一致（2026-11-29）
+
+- 对象：`config_max_hop_ground_v4.yaml` + `policy_max_hop_ground_v4_2ms_s42_4999.onnx`（训练仓库 `66b17c6`，`sha256 b50a0e01…`），由 `eval/eval_max_hop_cpp.py --run-mode single` 驱动，`unitree_mujoco 142735a`，`--bed ground_001`。
+- 问题：`--wait-hold-s 0.6`（默认）时，策略在 WAIT 指令下运行，3/3 局在接管后第一个物理子步出现 `99.06 A`，触发 `85 A` 切断，机器人趴下。训练端 `max_hop` 用 `hold_in_wait`，WAIT 期间强制零动作、保持默认站姿，策略输出不执行；C++ 端则直接下发策略原始输出，而这段输出未受训练约束，各关节力矩饱和。
+- 绕过：`--wait-hold-s 0`（`START|A` 同按，直接以跳跃指令进入）后，三档电压（32.25 / 30.5 / 28.8 V）12/12 局存活满 20 s。满电下电流峰值 84.04 A，离切断线只差约 1 A。
+- 上实机前待定：在 C++ 侧为 `max_hop` 实现 WAIT 零动作保持，或部署流程规定直接以跳跃指令进入。
+- 完整记录：训练仓库 `doc/experiments/qz_maxhop_v4_20261128/README.md` §5；结果与视频：`unitree_ws/results/trampoline/max_hop_v4_sim2sim_20261129/`。
+- 对照（同日）：PPO01 `13500` 同样用 `hold_in_wait` 训练，C++ WAIT 2 s 期间电流最大 27–30 A、不断电；同一离线探针下 `max_hop` v4 第一拍有 5 个关节饱和、静态 68.5 A。两者在 WAIT 下的输出都不受训练约束，只是幅度不同，所以 PPO01 实机安全不能推广到其他策略。材料：`results/trampoline/max_hop_v4_sim2sim_20261129/wait_probe/`。

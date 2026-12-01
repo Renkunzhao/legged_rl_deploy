@@ -68,6 +68,33 @@ PHASE_EPS = 1.0e-3
 TAKEOFF_SWITCH_DELAY_S = .02
 MOTOR_COUNT = 12
 
+# Joint mechanical ranges from go2_trampoline.xml (hw order FR, FL, RR, RL).
+# 2026-11-29 user-confirmed: hip tightened from URDF +-60 deg (+-1.0472) to official Go2 +-48 deg
+# (+-0.83776 rad), pending urgent real-robot mechanical stop & encoder-bias verification.
+Q_LOW_HW = np.array(
+    [
+        -0.83776, -1.5708, -2.7227,  # FR
+        -0.83776, -1.5708, -2.7227,  # FL
+        -0.83776, -0.5236, -2.7227,  # RR
+        -0.83776, -0.5236, -2.7227,  # RL
+    ],
+    dtype=float,
+)
+Q_HIGH_HW = np.array(
+    [
+        0.83776, 3.4907, -0.83776,  # FR
+        0.83776, 3.4907, -0.83776,  # FL
+        0.83776, 4.5379, -0.83776,  # RR
+        0.83776, 4.5379, -0.83776,  # RL
+    ],
+    dtype=float,
+)
+# Scheme 1 deploy joint-limit acceptance gate (2026-11-29 user-confirmed zero-penetration principle;
+# nominal green >= 0.050 / yellow [0.030, 0.050) / red < 0.030 rad split remains 建议值，未经用户确认).
+SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD = 0.050  # 建议值，未经用户确认
+SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD = 0.030  # 建议值，未经用户确认
+SCHEME1_PENETRATION_TOL_RAD = 1.0e-6
+
 
 def pre_rotation_about_axis(up, axis):
     """Training's pre-rotation: angle from upright to body-up in the flip plane.
@@ -311,20 +338,25 @@ def command_switch_ready(phase, t, flight, velocity_z, new_contact, apex_vz=0.0)
     return bool(velocity_z <= apex_vz and t - flight["takeoff_t"] > .1)
 
 
-def _tier_a_classify_1turn(max_pen_rad: float, viol_rate: float) -> str:
-    """Tier-A joint-limit gate for stand / hop / 1-turn flip (建议值，未经用户确认)."""
-    if max_pen_rad <= 0.015 and viol_rate <= 0.001:
+def classify_scheme1_limit_gate(
+    max_pen_rad: float,
+    min_clearance_rad: float | None,
+    *,
+    worst_case_bias: bool = False,
+) -> str:
+    """Classify joint-limit safety under Scheme 1 (zero penetration + +-0.025 rad bias margin)."""
+    if float(max_pen_rad) > SCHEME1_PENETRATION_TOL_RAD:
+        return "red"
+    if worst_case_bias:
         return "green"
-    if max_pen_rad <= 0.025 and viol_rate <= 0.002:
+    if min_clearance_rad is None or not math.isfinite(float(min_clearance_rad)):
+        return "red"
+    clr = float(min_clearance_rad)
+    if clr < SCHEME1_NOMINAL_YELLOW_CLEARANCE_RAD:
+        return "red"
+    if clr < SCHEME1_NOMINAL_GREEN_CLEARANCE_RAD:
         return "yellow"
-    return "red"
-
-
-def _tier_a_classify_2turn(max_pen_rad: float, viol_rate: float) -> str:
-    """Tier-A joint-limit gate for 2-turn flips (建议值，未经用户确认)."""
-    if max_pen_rad <= 0.025 and viol_rate <= 0.002:
-        return "green"
-    return "red"
+    return "green"
 
 
 def evaluate_tier_a_limits(
@@ -334,40 +366,79 @@ def evaluate_tier_a_limits(
     max_pen_2t: float,
     viol_steps_2t: int,
     steps_2t: int,
+    *,
+    min_clr_1t: float | None = None,
+    min_clr_2t: float | None = None,
+    worst_case_bias: bool = False,
 ) -> dict:
-    """Summarize Tier-A joint-limit penetration and violation-rate gates (建议值，未经用户确认)."""
+    """Summarize Scheme 1 joint-limit gate (kept under legacy key for schema compatibility).
+
+    2026-11-29 user-confirmed principle: zero penetration + absorb +-0.025 rad encoder bias;
+    nominal green >= 0.050 / yellow [0.030, 0.050) / red < 0.030 rad split is 建议值，未经用户确认.
+    """
     rate_1t = float(viol_steps_1t) / float(max(1, steps_1t)) if steps_1t > 0 else 0.0
     rate_2t = float(viol_steps_2t) / float(max(1, steps_2t)) if steps_2t > 0 else 0.0
-    gate_1t = _tier_a_classify_1turn(max_pen_1t, rate_1t)
-    gate_2t = _tier_a_classify_2turn(max_pen_2t, rate_2t)
+    gate_1t = (
+        classify_scheme1_limit_gate(max_pen_1t, min_clr_1t, worst_case_bias=worst_case_bias)
+        if steps_1t > 0
+        else "green"
+    )
+    gate_2t = (
+        classify_scheme1_limit_gate(max_pen_2t, min_clr_2t, worst_case_bias=worst_case_bias)
+        if steps_2t > 0
+        else "green"
+    )
+    wb_1t = (
+        classify_scheme1_limit_gate(max_pen_1t, min_clr_1t, worst_case_bias=True)
+        if steps_1t > 0
+        else "green"
+    )
+    wb_2t = (
+        classify_scheme1_limit_gate(max_pen_2t, min_clr_2t, worst_case_bias=True)
+        if steps_2t > 0
+        else "green"
+    )
     if "red" in (gate_1t, gate_2t):
         overall = "red"
-    elif gate_1t == "yellow":
+    elif "yellow" in (gate_1t, gate_2t):
         overall = "yellow"
     else:
         overall = "green"
     return {
-        "threshold_source": "建议值，未经用户确认",
+        "scheme": "scheme1_worst_bias" if worst_case_bias else "scheme1_nominal",
+        "threshold_source": "方案1零越限原则已确认；标称绿0.050/黄0.030 rad分档为建议值，未经用户确认",
         "stand_hop_1turn": {
             "samples": int(steps_1t),
             "max_limit_penetration_rad": round(float(max_pen_1t), 5),
+            "min_limit_clearance_rad": (
+                round(float(min_clr_1t), 5)
+                if min_clr_1t is not None and math.isfinite(float(min_clr_1t))
+                else None
+            ),
             "limit_violation_steps": int(viol_steps_1t),
             "limit_violation_rate": round(rate_1t, 6),
             "gate": gate_1t,
+            "worst_bias_gate": wb_1t,
         },
         "2turn": {
             "samples": int(steps_2t),
             "max_limit_penetration_rad": round(float(max_pen_2t), 5),
+            "min_limit_clearance_rad": (
+                round(float(min_clr_2t), 5)
+                if min_clr_2t is not None and math.isfinite(float(min_clr_2t))
+                else None
+            ),
             "limit_violation_steps": int(viol_steps_2t),
             "limit_violation_rate": round(rate_2t, 6),
             "gate": gate_2t,
+            "worst_bias_gate": wb_2t,
         },
         "overall_gate": overall,
     }
 
 
 class BusTelemetryTracker:
-    """Accumulates /unitree_mujoco/bus_telemetry statistics over one evaluation window."""
+    """Accumulates /unitree_mujoco/bus_telemetry and /lowstate joint-limit statistics."""
 
     def __init__(self) -> None:
         self.reset()
@@ -384,14 +455,42 @@ class BusTelemetryTracker:
         self.max_motor_bus_current_a = 0.0
         self.motor_over10_substeps = 0
         self.sim_max_limit_penetration_rad = 0.0
+        self.sim_min_limit_clearance_rad = math.inf
         self.sim_limit_violation_rate = 0.0
         self.regen_overcurrent_substeps_max = 0
         self.max_pen_1t = 0.0
+        self.min_clr_1t = math.inf
         self.viol_steps_1t = 0
         self.steps_1t = 0
         self.max_pen_2t = 0.0
+        self.min_clr_2t = math.inf
         self.viol_steps_2t = 0
         self.steps_2t = 0
+        self.low_steps_1t = 0
+        self.low_steps_2t = 0
+        self.low_viol_steps_1t = 0
+        self.low_viol_steps_2t = 0
+
+    def record_lowstate(self, q, phase: str = "setup") -> None:
+        if phase in ("setup", "reset"):
+            return
+        q_arr = np.asarray(q, dtype=float)
+        if q_arr.size < MOTOR_COUNT:
+            return
+        q_arr = q_arr[:MOTOR_COUNT]
+        clr = float(np.min(np.minimum(q_arr - Q_LOW_HW, Q_HIGH_HW - q_arr)))
+        pen = max(0.0, -clr)
+        is_2t = phase in SKILLS and SKILLS[phase][2] == 2
+        if is_2t:
+            self.min_clr_2t = min(self.min_clr_2t, clr)
+            self.max_pen_2t = max(self.max_pen_2t, pen)
+            self.low_viol_steps_2t += int(pen > SCHEME1_PENETRATION_TOL_RAD)
+            self.low_steps_2t += 1
+        else:
+            self.min_clr_1t = min(self.min_clr_1t, clr)
+            self.max_pen_1t = max(self.max_pen_1t, pen)
+            self.low_viol_steps_1t += int(pen > SCHEME1_PENETRATION_TOL_RAD)
+            self.low_steps_1t += 1
 
     def record(self, payload: str | dict, phase: str = "setup") -> None:
         data = json.loads(payload) if isinstance(payload, str) else dict(payload)
@@ -427,25 +526,39 @@ class BusTelemetryTracker:
         self.sim_max_limit_penetration_rad = max(
             self.sim_max_limit_penetration_rad, float(data.get("max_limit_penetration_rad", 0.0))
         )
+        if data.get("min_limit_clearance_rad") is not None:
+            self.sim_min_limit_clearance_rad = min(
+                self.sim_min_limit_clearance_rad, float(data["min_limit_clearance_rad"])
+            )
         self.sim_limit_violation_rate = max(
             self.sim_limit_violation_rate, float(data.get("limit_violation_rate", 0.0))
         )
         step_pen = float(data.get("step_max_limit_penetration_rad", 0.0))
+        step_clr_raw = data.get("step_min_limit_clearance_rad")
+        step_clr = float(step_clr_raw) if step_clr_raw is not None else (-step_pen if step_pen > 0.0 else None)
         is_2t = phase in SKILLS and SKILLS[phase][2] == 2
         if is_2t:
             self.max_pen_2t = max(self.max_pen_2t, step_pen)
-            self.viol_steps_2t += int(step_pen > 0.0)
+            if step_clr is not None:
+                self.min_clr_2t = min(self.min_clr_2t, step_clr)
+            self.viol_steps_2t += int(step_pen > SCHEME1_PENETRATION_TOL_RAD)
             self.steps_2t += 1
         else:
             self.max_pen_1t = max(self.max_pen_1t, step_pen)
-            self.viol_steps_1t += int(step_pen > 0.0)
+            if step_clr is not None:
+                self.min_clr_1t = min(self.min_clr_1t, step_clr)
+            self.viol_steps_1t += int(step_pen > SCHEME1_PENETRATION_TOL_RAD)
             self.steps_1t += 1
 
-    def summary(self) -> dict:
-        if self.samples == 0:
+    def summary(self, *, worst_case_bias: bool = False) -> dict:
+        steps_1t = self.steps_1t if self.steps_1t > 0 else self.low_steps_1t
+        viol_1t = self.viol_steps_1t if self.steps_1t > 0 else self.low_viol_steps_1t
+        steps_2t = self.steps_2t if self.steps_2t > 0 else self.low_steps_2t
+        viol_2t = self.viol_steps_2t if self.steps_2t > 0 else self.low_viol_steps_2t
+        if self.samples == 0 and (steps_1t + steps_2t) == 0:
             return {"samples": 0}
         return {
-            "samples": int(self.samples),
+            "samples": int(self.samples if self.samples > 0 else (steps_1t + steps_2t)),
             "tripped": bool(self.tripped),
             "trip_reason": self.trip_reason or None,
             "pre_trip_voltage_v": self.pre_trip_voltage_v,
@@ -457,14 +570,22 @@ class BusTelemetryTracker:
             "motor_over10_substeps": int(self.motor_over10_substeps),
             "regen_overcurrent_substeps_max": int(self.regen_overcurrent_substeps_max),
             "sim_max_limit_penetration_rad": round(self.sim_max_limit_penetration_rad, 5),
+            "sim_min_limit_clearance_rad": (
+                round(self.sim_min_limit_clearance_rad, 5)
+                if math.isfinite(self.sim_min_limit_clearance_rad)
+                else None
+            ),
             "sim_limit_violation_rate": round(self.sim_limit_violation_rate, 6),
             "tier_a_joint_limits": evaluate_tier_a_limits(
                 self.max_pen_1t,
-                self.viol_steps_1t,
-                self.steps_1t,
+                viol_1t,
+                steps_1t,
                 self.max_pen_2t,
-                self.viol_steps_2t,
-                self.steps_2t,
+                viol_2t,
+                steps_2t,
+                min_clr_1t=self.min_clr_1t if math.isfinite(self.min_clr_1t) else None,
+                min_clr_2t=self.min_clr_2t if math.isfinite(self.min_clr_2t) else None,
+                worst_case_bias=worst_case_bias,
             ),
         }
 
@@ -539,6 +660,9 @@ class TrampolineNode(EvaluationNode):
         if tau.size == MOTOR_COUNT:
             self.tau_peak = np.maximum(self.tau_peak, np.abs(tau))
             self.tau_samples += 1
+        q = [m.q for m in msg.motor_state[:MOTOR_COUNT]]
+        if len(q) == MOTOR_COUNT:
+            self.bus_tracker.record_lowstate(q, phase=self.phase)
 
     def on_cmd(self, msg):
         self.lowcmd = msg
@@ -996,9 +1120,11 @@ def summarize_electrical_and_limits(records: list[dict]) -> dict:
         r = str(e.get("trip_reason") or "unknown")
         reasons[r] = reasons.get(r, 0) + 1
     pen_1t = 0.0
+    clr_1t = math.inf
     viol_1t = 0
     steps_1t = 0
     pen_2t = 0.0
+    clr_2t = math.inf
     viol_2t = 0
     steps_2t = 0
     for e in entries:
@@ -1006,9 +1132,13 @@ def summarize_electrical_and_limits(records: list[dict]) -> dict:
         t1 = ta.get("stand_hop_1turn", {})
         t2 = ta.get("2turn", {})
         pen_1t = max(pen_1t, float(t1.get("max_limit_penetration_rad", 0.0)))
+        if t1.get("min_limit_clearance_rad") is not None:
+            clr_1t = min(clr_1t, float(t1["min_limit_clearance_rad"]))
         viol_1t += int(t1.get("limit_violation_steps", 0))
         steps_1t += int(t1.get("samples", 0))
         pen_2t = max(pen_2t, float(t2.get("max_limit_penetration_rad", 0.0)))
+        if t2.get("min_limit_clearance_rad") is not None:
+            clr_2t = min(clr_2t, float(t2["min_limit_clearance_rad"]))
         viol_2t += int(t2.get("limit_violation_steps", 0))
         steps_2t += int(t2.get("samples", 0))
     return {
@@ -1022,7 +1152,16 @@ def summarize_electrical_and_limits(records: list[dict]) -> dict:
         "v_eff_max_v": max((e["v_eff_max_v"] for e in entries if e.get("v_eff_max_v") is not None), default=None),
         "max_motor_bus_current_a": max((float(e.get("max_motor_bus_current_a", 0.0)) for e in entries), default=0.0),
         "motor_over10_substeps_max": max((int(e.get("motor_over10_substeps", 0)) for e in entries), default=0),
-        "tier_a_joint_limits": evaluate_tier_a_limits(pen_1t, viol_1t, steps_1t, pen_2t, viol_2t, steps_2t),
+        "tier_a_joint_limits": evaluate_tier_a_limits(
+            pen_1t,
+            viol_1t,
+            steps_1t,
+            pen_2t,
+            viol_2t,
+            steps_2t,
+            min_clr_1t=clr_1t if math.isfinite(clr_1t) else None,
+            min_clr_2t=clr_2t if math.isfinite(clr_2t) else None,
+        ),
     }
 
 
