@@ -1,0 +1,31 @@
+{
+  "bundle_id": "A2",
+  "onnx_sha256": "0182313bb3fb7c77438800ab629df1f277720e655f0e2e2e789bcc7f09a96530",
+  "source_onnx": "/home/rkz/code/supermimic_ws/supermimic-go2-flip-ablation/logs/abl_a2_s1/best/go2_suppermimic.onnx",
+  "source_data_dir": "/home/rkz/code/supermimic_ws/supermimic-go2-flip/data/go2_flips_old/tramp_left1",
+  "history_length": 5,
+  "action_scale": [
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5
+  ],
+  "default": "01_old_left1",
+  "clips": {
+    "01_old_left1": {
+      "clip_id": 0,
+      "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2/motions/01_old_left1.npz",
+      "motion_sha256": "809db63a105b019466f987eb08cecc2e9b435c4deaa431ecee3453152eac875f"
+    }
+  },
+  "yaml": "src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2/multi-policies-A2.yaml",
+  "ablation_note": "sim2real ablation arm (plan 2026-11-30); proposals, not confirmed"
+}

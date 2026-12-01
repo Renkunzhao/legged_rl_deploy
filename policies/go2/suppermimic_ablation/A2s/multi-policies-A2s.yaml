@@ -1,0 +1,116 @@
+# Sim2real ablation arm (plan 2026-11-30): new SuperMimic framework trained on the OLD
+# My_unitree_go2_gym left-flip reference. Settings are proposals (建议值，未经用户确认).
+# Hardware protocol: like 2026-11-24 -- on the trampoline only, never on hard ground; SELECT returns to FixStand
+# about 2.2 s after the flip starts (the policy was not trained after the clip ends).
+llc_config_file: src/unitree_lowlevel/config/go2.yaml
+ll_dt: 0.002
+clip_final_tau: false
+enable_torque_clip: false
+
+fsm:
+  default: 00_stand_hold
+  policies:
+    00_stand_hold:
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/models/go2_A2s.onnx
+        model:
+          states:
+            step_idx:
+              shape: [1, 1]
+              initialization: zeros
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 0.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs:
+            - {name: actions, shape: [1, 12], target: actions}
+            - {name: next_step_idx, target: state.step_idx}
+        policy_dt: 0.02
+        joint_ids_map: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
+        stiffness: [17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191]
+        damping: [1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520]
+        commands: {}
+        actions:
+          JointPositionAction:
+            process_order: [scale, offset]
+            scale: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+            offset: [-0.1, 0.9, -1.8, 0.1, 0.9, -1.8, -0.1, 0.9, -1.8, 0.1, 0.9, -1.8]
+        observations:
+          terms:
+            projected_gravity:
+              length: 5
+            base_ang_vel_B:
+              length: 5
+            joint_pos:
+              length: 5
+              process_order: [offset]
+              offset: [0.1, -0.9, 1.8, -0.1, -0.9, 1.8, 0.1, -0.9, 1.8, -0.1, -0.9, 1.8]
+            joint_vel:
+              length: 5
+            last_action:
+              length: 5
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: [joint_pos, joint_vel, motion_anchor_ori_b]
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/motions/00_stand_hold.npz
+                  fps: 50
+                  hardware_order: false
+      transitions:
+        01_old_left1: left
+    01_old_left1:
+      policy:
+        backend: ort
+        model_path: src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/models/go2_A2s.onnx
+        model:
+          states:
+            step_idx:
+              shape: [1, 1]
+              initialization: zeros
+          inputs:
+            - {name: obs, shape: [1, 240], source: observations}
+            - {name: clip_id, shape: [1, 1], source: constant, value: 1.0}
+            - {name: step_idx, source: state.step_idx}
+          outputs:
+            - {name: actions, shape: [1, 12], target: actions}
+            - {name: next_step_idx, target: state.step_idx}
+        policy_dt: 0.02
+        joint_ids_map: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
+        stiffness: [17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191, 17.6918, 17.6918, 65.2191]
+        damping: [1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520, 1.1263, 1.1263, 4.1520]
+        commands: {}
+        actions:
+          JointPositionAction:
+            process_order: [scale, offset]
+            scale: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+            offset: [-0.1, 0.9, -1.8, 0.1, 0.9, -1.8, -0.1, 0.9, -1.8, 0.1, 0.9, -1.8]
+        observations:
+          terms:
+            projected_gravity:
+              length: 5
+            base_ang_vel_B:
+              length: 5
+            joint_pos:
+              length: 5
+              process_order: [offset]
+              offset: [0.1, -0.9, 1.8, -0.1, -0.9, 1.8, 0.1, -0.9, 1.8, -0.1, -0.9, 1.8]
+            joint_vel:
+              length: 5
+            last_action:
+              length: 5
+            mimic:
+              length: 1
+              params:
+                source: local
+                dim: 30
+                terms: [joint_pos, joint_vel, motion_anchor_ori_b]
+                local:
+                  file: src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/motions/01_old_left1.npz
+                  fps: 50
+                  hardware_order: false
+      transitions:
+        00_stand_hold: start

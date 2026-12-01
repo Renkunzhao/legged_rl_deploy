@@ -1,0 +1,36 @@
+{
+  "bundle_id": "A2s",
+  "onnx_sha256": "c29adb61d591a474ad7fc2b5fbe4979069ed82f803df6b78745359780ecea1fa",
+  "source_onnx": "/home/rkz/code/supermimic_ws/supermimic-go2-flip-ablation/logs/abl_a2s_s1/best/go2_suppermimic.onnx",
+  "source_data_dir": "/home/rkz/code/supermimic_ws/supermimic-go2-flip/data/go2_flips_old/tramp_stand_left1",
+  "history_length": 5,
+  "action_scale": [
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5
+  ],
+  "default": "00_stand_hold",
+  "clips": {
+    "00_stand_hold": {
+      "clip_id": 0,
+      "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/motions/00_stand_hold.npz",
+      "motion_sha256": "ef0b06e8e4e687af364cfb7a4e6e2feacb3bd6ffc42a29707796077da6f3c9b1"
+    },
+    "01_old_left1": {
+      "clip_id": 1,
+      "motion_rel_path": "src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/motions/01_old_left1.npz",
+      "motion_sha256": "2b7c494cf67e0a549e2cac53fb7971a5eb44b8d509412df6c487ea22b29a98c1"
+    }
+  },
+  "yaml": "src/legged_rl_deploy/policies/go2/suppermimic_ablation/A2s/multi-policies-A2s.yaml",
+  "ablation_note": "sim2real ablation arm (plan 2026-11-30); proposals, not confirmed"
+}
