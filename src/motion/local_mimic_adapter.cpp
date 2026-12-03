@@ -181,7 +181,9 @@ void LocalMimicAdapter::update(float time) {
 
   const float phase = std::clamp(time, 0.0f, duration_);
   const float f = phase / motion_dt_;
-  frame_ = static_cast<int>(std::floor(f));
+  // Guard against IEEE-754 float32 rounding underflow at integer frame boundaries
+  // (e.g. 15 * 0.02f / (1.0f / 50.0f) == 14.999999f; up to -2.44e-4 over 5000 steps).
+  frame_ = static_cast<int>(std::floor(f + 1e-3f));
   frame_ = std::min(frame_, std::max(0, num_frames_ - 1));
 }
 
