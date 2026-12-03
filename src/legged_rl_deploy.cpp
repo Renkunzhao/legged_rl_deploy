@@ -171,6 +171,31 @@ void LeggedRLDeploy::initHighController() {
   if (configNode_["tau_max"]) {
     robot_model_.setTauMaxOrder(legged_base::yamlToEigenVec(configNode_["tau_max"]));
   }
+  const YAML::Node fix_stand_node =
+      configNode_["FixStand"] ? configNode_["FixStand"] : configNode_["fix_stand"];
+  if (fix_stand_node) {
+    if (!fix_stand_node.IsMap()) {
+      throw std::runtime_error("[LeggedRLDeploy] FixStand override must be a YAML map");
+    }
+    const size_t n_jnt = robot_model_.nJoints();
+    auto load_fix_stand_vec = [&](const char* key, Eigen::VectorXd& dst) {
+      if (!fix_stand_node[key] || fix_stand_node[key].IsNull()) {
+        return;
+      }
+      const Eigen::VectorXd vec = legged_base::yamlToEigenVec(fix_stand_node[key]);
+      if (static_cast<size_t>(vec.size()) != n_jnt) {
+        throw std::runtime_error(
+            std::string("[LeggedRLDeploy] FixStand.") + key + " size mismatch: got " +
+            std::to_string(vec.size()) + ", expected " + std::to_string(n_jnt));
+      }
+      dst = vec;
+      std::cout << "[LeggedRLDeploy] Override FixStand." << key
+                << " from policy config: " << dst.transpose() << std::endl;
+    };
+    load_fix_stand_vec("q", fix_stand_q_);
+    load_fix_stand_vec("kp", fix_stand_kp_);
+    load_fix_stand_vec("kd", fix_stand_kd_);
+  }
 
   // ------------------------------------------------------------------
   // Detect mode: fsm (multi-policy) vs. policy (single, backward compat)
