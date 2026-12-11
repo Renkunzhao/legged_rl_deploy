@@ -112,6 +112,7 @@ private:
   size_t input_dim_ = 0;
   size_t output_dim_ = 0;
   size_t policy_step_cnt_ = 0;
+  size_t policy_eval_cnt_ = 0;
   std::vector<float> input_buf_;
   std::vector<float> output_buf_;
   std::vector<float> raw_output_;
@@ -131,6 +132,7 @@ private:
   std::unordered_map<std::string, Processor> actions_;
   std::vector<float> velocity_command_{0.0f, 0.0f, 0.0f};
   std::vector<float> velocity_rate_limit_;
+  float velocity_deadband_xy_l2_yaw_l1_ = 0.0f;
   float support_width_command_ = 0.0f;
   std::vector<float> trampoline_command_{0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
   // joystick_buttons with params.latch=true: a button stays 1 after its first press until reset().

@@ -1,0 +1,98 @@
+# Unitree R1 24-DOF flat-ground velocity tracking policy (Unitree-R1-Flat).
+# Training repo: unitree_rl_mjlab
+llc_config_file:
+  src/unitree_lowlevel/config/r1.yaml
+
+# Fixed 2 ms (500 Hz) deployment low-level & sim2sim timestep (policy_dt=0.02 -> decimation=10).
+ll_dt: 0.002
+
+policy:
+  backend: ort
+  model_path: src/legged_rl_deploy/policies/r1/velocity/unitree_rl_mjlab/policy.onnx
+  input_dim: 83
+  output_dim: 24
+  policy_dt: 0.02
+
+  # R1Adapter exposes a 24-DOF LeggedState matching r1_24dof.urdf / mjlab r1.xml 1-to-1:
+  #   0..5:   left_hip_pitch, left_hip_roll, left_hip_yaw, left_knee, left_ankle_pitch, left_ankle_roll
+  #   6..11:  right_hip_pitch, right_hip_roll, right_hip_yaw, right_knee, right_ankle_pitch, right_ankle_roll
+  #   12..13: waist_roll, waist_yaw (NO waist_pitch on R1; IDL slot 14 disabled in R1Adapter)
+  #   14..18: left_shoulder_pitch, left_shoulder_roll, left_shoulder_yaw, left_elbow, left_wrist_roll
+  #   19..23: right_shoulder_pitch, right_shoulder_roll, right_shoulder_yaw, right_elbow, right_wrist_roll
+  joint_ids_map: [
+    0, 1, 2, 3, 4, 5,
+    6, 7, 8, 9, 10, 11,
+    12, 13,
+    14, 15, 16, 17, 18,
+    19, 20, 21, 22, 23
+  ]
+
+  # R1_ARTICULATION in unitree_rl_mjlab (unitree_r1/r1_constants.py)
+  stiffness: [
+    100.0, 100.0, 100.0, 100.0, 40.0, 40.0,
+    100.0, 100.0, 100.0, 100.0, 40.0, 40.0,
+    100.0, 100.0,
+    40.0,  40.0,  20.0,  20.0,  20.0,
+    40.0,  40.0,  20.0,  20.0,  20.0
+  ]
+  damping: [
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0,
+    2.0, 2.0, 1.0, 1.0, 1.0,
+    2.0, 2.0, 1.0, 1.0, 1.0
+  ]
+
+  commands:
+    base_velocity:
+      process_order: [clip]
+      min: [-0.5, -0.5, -1.0]
+      max: [1.0, 0.5, 1.0]
+      # Matches UniformVelocityCommand._resample_command: zero command when hypot(vx, vy) + |wz| <= 0.1
+      deadband_xy_l2_yaw_l1: 0.1
+
+  actions:
+    JointPositionAction:
+      process_order: [scale, offset]
+      # R1_ACTION_SCALE = 0.25 * effort_limit / stiffness
+      scale: [
+        0.15,   0.15,   0.15,   0.15,   0.3125, 0.3125,
+        0.15,   0.15,   0.15,   0.15,   0.3125, 0.3125,
+        0.15,   0.15,
+        0.375,  0.375,  0.4125, 0.4125, 0.4125,
+        0.375,  0.375,  0.4125, 0.4125, 0.4125
+      ]
+      # HOME_KEYFRAME (+q_default): q_target = raw_action * scale + q_default
+      offset: [
+        -0.1,  0.0, 0.0, 0.3, -0.2, 0.0,
+        -0.1,  0.0, 0.0, 0.3, -0.2, 0.0,
+         0.0,  0.0,
+         0.35,  0.18, 0.0, 0.87, 0.0,
+         0.35, -0.18, 0.0, 0.87, 0.0
+      ]
+
+  # 83D actor observation (3 + 3 + 3 + 2 + 24 + 24 + 24 = 83; obs_normalizer embedded in ONNX).
+  observations:
+    terms:
+      base_ang_vel_B:
+      projected_gravity:
+      velocity_commands:
+      gait_phase_2:
+        params:
+          cycle_time: 0.6
+          command_threshold: 0.1
+          command_norm_mode: xy_l2_yaw_l1
+          phase_clock: episode
+          reset_on_motion: false
+      joint_pos:
+        process_order: [offset]
+        # Processor::Op::Offset computes x + offset; pass -q_default to obtain q - q_default.
+        offset: [
+          0.1,  0.0, 0.0, -0.3, 0.2, 0.0,
+          0.1,  0.0, 0.0, -0.3, 0.2, 0.0,
+          0.0,  0.0,
+         -0.35, -0.18, 0.0, -0.87, 0.0,
+         -0.35,  0.18, 0.0, -0.87, 0.0
+        ]
+      joint_vel:
+      last_action:

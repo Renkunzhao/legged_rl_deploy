@@ -104,6 +104,16 @@ void PolicySlot::init() {
               "] base_velocity.rate_limit must contain three finite positive values");
         }
       }
+      const YAML::Node deadband = base_velocity["deadband_xy_l2_yaw_l1"];
+      if (deadband) {
+        velocity_deadband_xy_l2_yaw_l1_ = deadband.as<float>();
+        if (!std::isfinite(velocity_deadband_xy_l2_yaw_l1_) ||
+            velocity_deadband_xy_l2_yaw_l1_ < 0.0f) {
+          throw std::runtime_error(
+              "[PolicySlot:" + name_ +
+              "] base_velocity.deadband_xy_l2_yaw_l1 must be finite and >= 0");
+        }
+      }
     }
   }
 
@@ -172,6 +182,7 @@ void PolicySlot::reset(const LeggedState& state) {
   for (auto& now : term_now_) std::fill(now.begin(), now.end(), 0.0f);
   for (auto& hist : term_hist_) hist.clear();
   policy_step_cnt_ = 0;
+  policy_eval_cnt_ = 0;
   has_valid_output_ = false;
   policy_runner_->reset();
 
@@ -331,7 +342,23 @@ void PolicySlot::calculateObsTerm(ObsTerm& term) {
     return;
   }
 
-  if (term.name == "gait_phase_2") term.dim = 2;
+  if (term.name == "gait_phase_2") {
+    const std::string norm_mode =
+        term.params["command_norm_mode"].as<std::string>("l2");
+    if (norm_mode != "l2" && norm_mode != "xy_l2_yaw_l1") {
+      throw std::runtime_error(
+          "[PolicySlot:" + name_ +
+          "] gait_phase_2.params.command_norm_mode must be 'l2' or 'xy_l2_yaw_l1'");
+    }
+    const std::string phase_clock =
+        term.params["phase_clock"].as<std::string>("controller_time");
+    if (phase_clock != "controller_time" && phase_clock != "episode") {
+      throw std::runtime_error(
+          "[PolicySlot:" + name_ +
+          "] gait_phase_2.params.phase_clock must be 'controller_time' or 'episode'");
+    }
+    term.dim = 2;
+  }
   if (term.name == "hop_command") term.dim = 1;
   if (term.name == "base_pos") term.dim = 3;
   if (term.name == "base_quat_w") term.dim = 4;
@@ -572,6 +599,11 @@ void PolicySlot::updateCommands(const unitree::common::Gamepad& gamepad) {
   std::vector<float> target{gamepad.ly, -gamepad.lx, -gamepad.rx};
   const auto processor = commands_.find("base_velocity");
   if (processor != commands_.end()) processor->second.process(target);
+  if (velocity_deadband_xy_l2_yaw_l1_ > 0.0f &&
+      (std::hypot(target[0], target[1]) + std::abs(target[2]) <=
+       velocity_deadband_xy_l2_yaw_l1_)) {
+    target = {0.0f, 0.0f, 0.0f};
+  }
 
   if (velocity_rate_limit_.empty()) {
     velocity_command_ = std::move(target);
@@ -665,6 +697,10 @@ void PolicySlot::assembleObsFrame(const LeggedState& state,
           term.params["command_threshold"].as<float>(-1.0f);
       const bool reset_on_motion =
           term.params["reset_on_motion"].as<bool>(false);
+      const std::string norm_mode =
+          term.params["command_norm_mode"].as<std::string>("l2");
+      const std::string phase_clock =
+          term.params["phase_clock"].as<std::string>("controller_time");
 
       if (!std::isfinite(cycle_time) || cycle_time <= 0.0f) {
         throw std::runtime_error(
@@ -672,13 +708,23 @@ void PolicySlot::assembleObsFrame(const LeggedState& state,
             "] gait_phase_2 cycle_time must be finite and positive");
       }
 
-      const float command_norm = std::sqrt(
-          velocity_command_[0] * velocity_command_[0] +
-          velocity_command_[1] * velocity_command_[1] +
-          velocity_command_[2] * velocity_command_[2]);
-
-      const bool is_moving =
-          command_threshold < 0.0f || command_norm >= command_threshold;
+      bool is_moving = true;
+      if (command_threshold >= 0.0f) {
+        if (norm_mode == "xy_l2_yaw_l1") {
+          // Matches mjlab / unitree_rl_mjlab mdp.phase:
+          //   total_command = norm(cmd[:2]) + abs(cmd[2]); stand_mask = total_command <= threshold
+          const float total_command =
+              std::hypot(velocity_command_[0], velocity_command_[1]) +
+              std::abs(velocity_command_[2]);
+          is_moving = total_command > command_threshold;
+        } else {
+          const float command_norm = std::sqrt(
+              velocity_command_[0] * velocity_command_[0] +
+              velocity_command_[1] * velocity_command_[1] +
+              velocity_command_[2] * velocity_command_[2]);
+          is_moving = command_norm >= command_threshold;
+        }
+      }
 
       constexpr float kTwoPi = 6.28318530718f;
 
@@ -708,6 +754,14 @@ void PolicySlot::assembleObsFrame(const LeggedState& state,
 
         // assembleObsFrame() runs once per policy inference.
         gait_phase_elapsed_sec_ += policy_dt_;
+      } else if (phase_clock == "episode") {
+        // Matches mjlab / unitree_rl_mjlab mdp.phase:
+        //   global_phase = (episode_length_buf * step_dt) % period / period
+        const float elapsed =
+            static_cast<float>(policy_eval_cnt_) * policy_dt_;
+        const float phase = std::fmod(elapsed, cycle_time) / cycle_time;
+        v[0] = std::sin(kTwoPi * phase);
+        v[1] = std::cos(kTwoPi * phase);
       } else {
         // Preserve legacy global-phase behavior for other policies.
         const float phase =
@@ -812,6 +866,7 @@ void PolicySlot::assembleObsFrame(const LeggedState& state,
     term_now_[term_idx] = v;
     std::copy(v.begin(), v.end(), obs_now_.begin() + term.offset);
   }
+  ++policy_eval_cnt_;
 }
 
 void PolicySlot::assembleDefaultTermMajor() {
