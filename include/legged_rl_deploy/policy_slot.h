@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -102,6 +103,7 @@ private:
   const std::vector<float>& sampleTermAtLag(size_t term_idx, size_t lag,
                                             HistoryWarmupMode warmup) const;
   static std::vector<std::string> loadMimicTerms(const YAML::Node& params);
+  static std::pair<size_t, size_t> loadMimicWindow(const YAML::Node& params);
 
   std::string name_;
   YAML::Node policyNode_;

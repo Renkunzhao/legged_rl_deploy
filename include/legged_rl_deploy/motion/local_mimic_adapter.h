@@ -32,6 +32,12 @@ public:
     bool hardware_order = true;
     std::vector<std::string> terms = {
         "joint_pos", "joint_vel", "motion_anchor_ori_b"};
+    // Future reference window: frames t, t+stride, ..., t+(window_frames-1)*stride,
+    // clamped to the last motion frame. window_frames == 1 keeps the single-frame
+    // layout. With window_frames > 1 the output is every joint term per frame
+    // (frame-major), followed by motion_anchor_ori_b per frame.
+    size_t window_frames = 1;
+    size_t window_stride = 1;
   };
 
   LocalMimicAdapter(Config cfg, const LeggedModel& robot_model,
@@ -47,6 +53,7 @@ private:
   void loadDataFromCsv(const std::string& motion_file);
   void update(float time);
   void buildOutput(const LeggedState& state);
+  void buildWindowOutput(const LeggedState& state);
 
   Eigen::VectorXf jointPosRaw() const;
   Eigen::VectorXf jointVelRaw() const;

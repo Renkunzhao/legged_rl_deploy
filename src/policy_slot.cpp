@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_set>
 
 #include "legged_rl_deploy/motion/local_mimic_adapter.h"
@@ -326,6 +327,8 @@ void PolicySlot::calculateObsTerm(ObsTerm& term) {
       }
     }
 
+    inferred *= loadMimicWindow(term.params).first;
+
     if (term.params["dim"]) {
       term.dim = term.params["dim"].as<size_t>();
       if (term.dim == 0) {
@@ -501,6 +504,7 @@ void PolicySlot::initMimicSource() {
     cfg.time_end = local["time_end"].as<float>(-1.0f);
     cfg.hardware_order = local["hardware_order"].as<bool>(true);
     cfg.terms = loadMimicTerms(mimic_params_);
+    std::tie(cfg.window_frames, cfg.window_stride) = loadMimicWindow(mimic_params_);
 
     mimic_source_ = std::make_unique<LocalMimicAdapter>(cfg, robot_model_, joint_ids_map_,
                                                          mimic_dim);
@@ -1077,6 +1081,20 @@ const std::vector<float>& PolicySlot::sampleTermAtLag(
     return hist.front();
   }
   return term_now_[term_idx];
+}
+
+std::pair<size_t, size_t> PolicySlot::loadMimicWindow(const YAML::Node& params) {
+  const YAML::Node window = params["window"];
+  if (!window) return {1, 1};
+  if (!window.IsMap()) {
+    throw std::runtime_error("mimic.params.window must be a map {frames, stride}");
+  }
+  const int frames = window["frames"].as<int>(1);
+  const int stride = window["stride"].as<int>(1);
+  if (frames < 1 || stride < 1) {
+    throw std::runtime_error("mimic.params.window frames/stride must be >= 1");
+  }
+  return {static_cast<size_t>(frames), static_cast<size_t>(stride)};
 }
 
 std::vector<std::string> PolicySlot::loadMimicTerms(const YAML::Node& params) {

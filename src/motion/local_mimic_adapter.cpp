@@ -41,6 +41,9 @@ LocalMimicAdapter::LocalMimicAdapter(Config cfg, const LeggedModel& robot_model,
   }
 
   motion_dt_ = 1.0f / cfg_.fps;
+  if (cfg_.window_frames == 0 || cfg_.window_stride == 0) {
+    throw std::runtime_error("[LocalMimicAdapter] window frames/stride must be positive");
+  }
 
   if (endsWith(cfg_.file, ".csv")) {
     loadDataFromCsv(cfg_.file);
@@ -48,6 +51,11 @@ LocalMimicAdapter::LocalMimicAdapter(Config cfg, const LeggedModel& robot_model,
     onnx_eval_ = makeOnnxMotionEvaluator(cfg_.file);
   } else {
     loadDataFromNpz(cfg_.file);
+  }
+
+  if (onnx_eval_ && cfg_.window_frames > 1) {
+    throw std::runtime_error(
+        "[LocalMimicAdapter] a future window requires an .npz/.csv motion file");
   }
 
   if (onnx_eval_) {
@@ -188,6 +196,10 @@ void LocalMimicAdapter::update(float time) {
 }
 
 void LocalMimicAdapter::buildOutput(const LeggedState& state) {
+  if (cfg_.window_frames > 1) {
+    buildWindowOutput(state);
+    return;
+  }
   last_output_.clear();
   last_output_.reserve(output_dim_);
 
@@ -230,6 +242,58 @@ void LocalMimicAdapter::buildOutput(const LeggedState& state) {
 
   if (last_output_.size() != output_dim_) {
     throw std::runtime_error("[LocalMimicAdapter] Built dim mismatch: got " +
+                             std::to_string(last_output_.size()) + " expected " +
+                             std::to_string(output_dim_));
+  }
+}
+
+void LocalMimicAdapter::buildWindowOutput(const LeggedState& state) {
+  last_output_.clear();
+  last_output_.reserve(output_dim_);
+
+  const int base_frame = frame_;
+  std::vector<int> frames(cfg_.window_frames);
+  for (size_t k = 0; k < cfg_.window_frames; ++k) {
+    frames[k] = std::min(base_frame + static_cast<int>(k * cfg_.window_stride),
+                         std::max(0, num_frames_ - 1));
+  }
+
+  for (const int f : frames) {
+    frame_ = f;
+    for (const auto& term : cfg_.terms) {
+      if (term == "joint_pos" || term == "joint_vel") {
+        const Eigen::VectorXf v =
+            term == "joint_pos" ? jointPosTrainingOrder() : jointVelTrainingOrder();
+        last_output_.insert(last_output_.end(), v.data(), v.data() + v.size());
+      } else if (term != "motion_anchor_ori_b") {
+        frame_ = base_frame;
+        throw std::runtime_error("[LocalMimicAdapter] Unsupported mimic term: " + term);
+      }
+    }
+  }
+
+  const bool has_anchor = std::find(cfg_.terms.begin(), cfg_.terms.end(),
+                                    "motion_anchor_ori_b") != cfg_.terms.end();
+  if (has_anchor) {
+    const auto real_q = anchorQuaternion(state.base_quat().cast<float>(),
+                                         state.joint_pos().cast<float>());
+    for (const int f : frames) {
+      frame_ = f;
+      const auto ref_q = anchorQuaternion(rootQuaternion(), jointPosUrdfOrder());
+      const Eigen::Matrix3f rot =
+          ((yaw_align_ * ref_q).conjugate() * real_q).toRotationMatrix().transpose();
+      last_output_.push_back(rot(0, 0));
+      last_output_.push_back(rot(0, 1));
+      last_output_.push_back(rot(1, 0));
+      last_output_.push_back(rot(1, 1));
+      last_output_.push_back(rot(2, 0));
+      last_output_.push_back(rot(2, 1));
+    }
+  }
+  frame_ = base_frame;
+
+  if (last_output_.size() != output_dim_) {
+    throw std::runtime_error("[LocalMimicAdapter] Built window dim mismatch: got " +
                              std::to_string(last_output_.size()) + " expected " +
                              std::to_string(output_dim_));
   }
@@ -358,7 +422,7 @@ size_t LocalMimicAdapter::inferOutputDim() const {
     }
     throw std::runtime_error("[LocalMimicAdapter] Unsupported mimic term: " + term);
   }
-  return dim;
+  return dim * cfg_.window_frames;
 }
 
 } // namespace legged_rl_deploy

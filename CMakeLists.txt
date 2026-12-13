@@ -138,6 +138,9 @@ endif()
 add_executable(legged_rl_deploy_node src/legged_rl_deploy_node.cpp)
 target_link_libraries(legged_rl_deploy_node PRIVATE ${PROJECT_NAME})
 
+add_executable(mimic_window_check src/tools/mimic_window_check.cpp)
+target_link_libraries(mimic_window_check PRIVATE ${PROJECT_NAME})
+
 ##############################
 # 6️⃣ 安装：库 + 头文件 + CMake Package
 ##############################
@@ -199,7 +202,7 @@ endif()
 ##############################
 # 8️⃣ ROS2 / ament_cmake 支持
 ##############################
-install(TARGETS legged_rl_deploy_node
+install(TARGETS legged_rl_deploy_node mimic_window_check
   DESTINATION lib/${PROJECT_NAME}
 )
 
