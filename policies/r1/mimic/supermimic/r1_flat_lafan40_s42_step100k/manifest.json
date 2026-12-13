@@ -1,0 +1,127 @@
+{
+  "checkpoint_dir": "/home/rkz/code/humanoid-trampoline/logs/qz/20261212_add3854_r1_flat_supermimic_v1/r1_flat_gencoord_lafan40_g2r_s42_h202",
+  "checkpoint_sha256": {
+    "actor.pt": "a933e61019a4efd12aff676f0770e18f20a014ed787c245cf286267f4eb99dad",
+    "world_model.pt": "cd8dff2fb861f1153100a76548071810351d0dd742bab375f958ab7b974ad59b",
+    "runner_cfg.json": "adf77f4088107b29631bcb0302e079c73f0421a25f48dddc579907021fc23e27"
+  },
+  "task_id": "SuperMimic-GenCoord-R1-Flat",
+  "run_name": "r1_flat_gencoord_lafan40_g2r_s42_h202",
+  "motion_dir": "/mnt/data/datasets_nosync/processed/r1_lafan1_v1/g1_to_r1",
+  "segment_s": 60.0,
+  "goal_window": {
+    "frames": 10,
+    "stride": 5
+  },
+  "obs_layout": {
+    "history_terms": [
+      "projected_gravity",
+      "base_ang_vel",
+      "joint_pos_rel",
+      "joint_vel",
+      "last_action"
+    ],
+    "history_term_widths": [
+      3,
+      3,
+      24,
+      24,
+      24
+    ],
+    "history_length": 10,
+    "goal": "per frame [joint_pos(24), joint_vel(24)] x10, then anchor rot6d x10",
+    "input_dim": 1320
+  },
+  "parity": {
+    "lean_onnx_vs_torch_max_abs": 4.5299530029296875e-06,
+    "lean_onnx_vs_policy_motion_onnx_max_abs": 0.0
+  },
+  "fixstand_tpose_mean_first_frame": [
+    -0.1436,
+    0.0583,
+    0.1724,
+    0.2974,
+    -0.1591,
+    -0.021,
+    -0.0814,
+    -0.0533,
+    -0.2716,
+    0.2748,
+    -0.2287,
+    0.0311,
+    -0.0028,
+    0.0052,
+    -0.0124,
+    1.6579,
+    -0.0165,
+    1.3115,
+    0.1,
+    -0.0045,
+    -1.5962,
+    -0.06,
+    1.3644,
+    0.0088
+  ],
+  "motions": {
+    "walk1_subject1": {
+      "file": "motions/walk1_subject1.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 13066
+    },
+    "run1_subject2": {
+      "file": "motions/run1_subject2.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 11891
+    },
+    "sprint1_subject2": {
+      "file": "motions/sprint1_subject2.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 13656
+    },
+    "jumps1_subject1": {
+      "file": "motions/jumps1_subject1.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 12222
+    },
+    "dance2_subject4": {
+      "file": "motions/dance2_subject4.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 11284
+    },
+    "fight1_subject2": {
+      "file": "motions/fight1_subject2.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 12244
+    },
+    "fightAndSports1_subject1": {
+      "file": "motions/fightAndSports1_subject1.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 12257
+    },
+    "fallAndGetUp1_subject1": {
+      "file": "motions/fallAndGetUp1_subject1.npz",
+      "frames": 3000,
+      "duration_s": 60.0,
+      "source_frames": 8411
+    }
+  },
+  "sha256": {
+    "models/r1_supermimic_motion_actor.onnx": "a40f5f9e8ab73f8d50c9edbdd4ea60d8fb47136d3071b9e01743a5bf64a884d5",
+    "motions/dance2_subject4.npz": "3ddb38ef40af6b0c09ad9955bf7b2a83ec1df8d4df79351c9ab80d37737272c8",
+    "motions/fallAndGetUp1_subject1.npz": "347d74bc4d7f2b11f61fdc9f914330f8afa16ba723148d11f6e021ce9bedfb9b",
+    "motions/fight1_subject2.npz": "a4994b9bbc5a8cb01f8da9163003b22b48c624c89e79e9c4935f172410ab2fcf",
+    "motions/fightAndSports1_subject1.npz": "9254cc38eed498961b9729e919f6db7c613c8c3846ea5ceadd000916b2ce96e0",
+    "motions/jumps1_subject1.npz": "cb26165220c650ee58b6650c949d03e7bcbd8fa228ab45e6eaa117e128c1c90d",
+    "motions/run1_subject2.npz": "74576ed27fbf0d390b88a84febafd6b028c5e6735f7b18f04fee66b879d4b9c9",
+    "motions/sprint1_subject2.npz": "9526a6774e63376e20e6a7f480d618eec7b0b88645aa49d80af59edd1f433653",
+    "motions/walk1_subject1.npz": "c90b4f75ad32343cc821d5634e596a9568a4cb94cda24b617388751f095b59a6",
+    "parity/mimic_window_fixture.npz": "b7b39a86004b788d6613dbf850f2b6012ad07a76406e06d973e1dcb7ad8b5ddf"
+  }
+}
