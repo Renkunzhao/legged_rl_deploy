@@ -1,0 +1,106 @@
+# R1 24-DOF SuperMimic whole-body tracking (SuperMimic-GenCoord-R1-Flat), clip: dance2_subject3
+# Training: humanoid-trampoline, QZ job job-f2708398-2284-46ba-b944-810cb2a6d801
+#   (r1_flat_gencoord_lafan40_g2r_s42_h202, final checkpoint, 100k collection steps / 4.10e8 env steps).
+# Bundle provenance, SHA256 and parity checks: src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/manifest.json
+# Sim2sim is a diagnostic, not proof of hardware safety.
+# Hardware candidate B: first 65 s (calm 30 s warm-up, then ~36 low hops with turning; stays within ~1.35 m). Segment ends at 65 s; press SELECT (back to FixStand) before the end on hardware.
+# Selection: humanoid-trampoline/doc/r1_hw_dance_candidate_selection_zh.md (section 6).
+llc_config_file:
+  src/unitree_lowlevel/config/r1.yaml
+
+# Fixed 2 ms (500 Hz) low-level / sim2sim timestep; policy_dt 0.02 -> decimation 10 (same as training).
+ll_dt: 0.002
+
+# Every LAFAN1 clip starts in a T-pose (shoulder roll ~ +-1.6 rad, elbow ~ 1.3 rad), and training
+# always initialised the robot on the reference (RSI). FixStand therefore holds legs/waist at the
+# default stand and arms at the mirrored mean first-frame T-pose of the bundled clips, so START hands
+# over from (approximately) the clip's first frame. kp/kd stay at r1.yaml defaults.
+FixStand:
+  q: [
+    -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+    -0.1, 0.0, 0.0, 0.3, -0.2, 0.0,
+     0.0, 0.0,
+     0.0,  1.62, 0.0, 1.33, 0.0,
+     0.0, -1.62, 0.0, 1.33, 0.0
+  ]
+
+policy:
+  backend: ort
+  model_path: src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/models/r1_supermimic_motion_actor.onnx
+  # obs = 780 term-major 10-frame history + 540 goal (10 strided frames x [joint_pos, joint_vel] + 10 x rot6d)
+  input_dim: 1320
+  output_dim: 24
+  policy_dt: 0.02
+
+  # R1Adapter 24-DOF order == training (mjlab r1.xml) order.
+  joint_ids_map: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+
+  # R1 articulation PD (r1_constants.py; identical to ONNX metadata joint_stiffness/joint_damping)
+  stiffness: [
+    100.0, 100.0, 100.0, 100.0, 40.0, 40.0,
+    100.0, 100.0, 100.0, 100.0, 40.0, 40.0,
+    100.0, 100.0,
+    40.0,  40.0,  20.0,  20.0,  20.0,
+    40.0,  40.0,  20.0,  20.0,  20.0
+  ]
+  damping: [
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0,
+    2.0, 2.0, 1.0, 1.0, 1.0,
+    2.0, 2.0, 1.0, 1.0, 1.0
+  ]
+
+  commands: {}
+
+  actions:
+    JointPositionAction:
+      process_order: [scale, offset]
+      # R1_ACTION_SCALE (ONNX metadata action_scale); q_target = action * scale + q_default
+      scale: [
+        0.15,   0.15,   0.15,   0.15,   0.3125, 0.3125,
+        0.15,   0.15,   0.15,   0.15,   0.3125, 0.3125,
+        0.15,   0.15,
+        0.375,  0.375,  0.4125, 0.4125, 0.4125,
+        0.375,  0.375,  0.4125, 0.4125, 0.4125
+      ]
+      offset: [
+        -0.1,  0.0, 0.0, 0.3, -0.2, 0.0,
+        -0.1,  0.0, 0.0, 0.3, -0.2, 0.0,
+         0.0,  0.0,
+         0.35,  0.18, 0.0, 0.87, 0.0,
+         0.35, -0.18, 0.0, 0.87, 0.0
+      ]
+
+  # Term-major, oldest-first 10-frame history (mjlab layout; the ONNX converts to frame-major).
+  observations:
+    terms:
+      projected_gravity:
+        length: 10
+      base_ang_vel_B:
+        length: 10
+      joint_pos:
+        length: 10
+        process_order: [offset]
+        offset: [
+          0.1,  0.0, 0.0, -0.3, 0.2, 0.0,
+          0.1,  0.0, 0.0, -0.3, 0.2, 0.0,
+          0.0,  0.0,
+         -0.35, -0.18, 0.0, -0.87, 0.0,
+         -0.35,  0.18, 0.0, -0.87, 0.0
+        ]
+      joint_vel:
+        length: 10
+      last_action:
+        length: 10
+      mimic:
+        length: 1
+        params:
+          source: local
+          terms: [joint_pos, joint_vel, motion_anchor_ori_b]
+          # Training goal window: frames t, t+5, ..., t+45 (0.9 s lookahead), clamped to the clip end.
+          window: {frames: 10, stride: 5}
+          local:
+            file: src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/motions/dance2_subject3.npz
+            fps: 50
+            hardware_order: false

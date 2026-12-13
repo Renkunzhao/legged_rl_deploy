@@ -15,7 +15,7 @@ SHA256、一致性校验结果见 [manifest.json](manifest.json)。
 | 文件 | 作用 |
 | --- | --- |
 | `models/r1_supermimic_motion_actor.onnx` | 精简策略：`obs[1,1320] -> actions[1,24]`，不内嵌动作库（训练侧 `policy_motion.onnx` 内嵌了 44 万帧，44 MB） |
-| `motions/<clip>.npz` | 8 条 LAFAN1（G1→R1 通道）片段的前 60 s，训练关节顺序、50 Hz，只保留骨盆位姿 |
+| `motions/<clip>.npz` | 10 条 LAFAN1（G1→R1 通道）片段的开头一段，训练关节顺序、50 Hz，只保留骨盆位姿。原 8 条各取前 60 s；2026-12-13 追加的真机候选 `dance1_subject2` 取前 25 s、`dance2_subject3` 取前 65 s（见第 7 节） |
 | `config_<clip>.yaml` | 每条片段一个单策略部署配置（FixStand 覆盖为 T 姿态，见下） |
 | `parity/mimic_window_fixture.npz` | 用训练侧目标函数算出的"部署语义"目标窗口，供 C++ `mimic_window_check` 比对 |
 | `eval/eval_r1_tracking_sim2sim.py` | 自动 C++ sim2sim 评测器 |
@@ -40,14 +40,15 @@ SHA256、一致性校验结果见 [manifest.json](manifest.json)。
 ## 4. 已做的验证
 
 1. 精简 ONNX 与 PyTorch actor 最大误差 `4.5e-6`，与训练侧 `policy_motion.onnx`（`time_step=0`）完全一致（`0.0`）。
-2. C++ 目标窗口一致性：`mimic_window_check` 对 8 条片段各 120 步、随机初始朝向 + 姿态扰动，最大误差 `6.6e-7`。
+2. C++ 目标窗口一致性：`mimic_window_check` 对全部 10 条片段各 120 步、随机初始朝向 + 姿态扰动，最大误差 `6.6e-7`
+   （2026-12-13 追加两条后重跑；原 8 条的校验数据逐字节未变）。
 
    ```bash
    cd /home/rkz/code/unitree_ws && source install/setup.bash && export WORKSPACE=$PWD
    ./build/legged_rl_deploy/mimic_window_check src/legged_base/config/r1_24dof-config.yaml \
      src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k 10 5 \
      walk1_subject1 run1_subject2 sprint1_subject2 jumps1_subject1 dance2_subject4 \
-     fight1_subject2 fightAndSports1_subject1 fallAndGetUp1_subject1
+     fight1_subject2 fightAndSports1_subject1 fallAndGetUp1_subject1 dance1_subject2 dance2_subject3
    ```
 3. Go2 `suppermimic_mocap1206_10in1_w3c4_hwsafe` 多策略配置仍能正常加载（`input_dim=1290`）。
 
@@ -94,3 +95,33 @@ python3 src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_st
 `7/8` 收放吊带、`9` 开关吊带）；终端 2：
 `ros2 run legged_rl_deploy legged_rl_deploy_node lo src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/config_walk1_subject1.yaml`。
 按 `L2+A` 进入 FixStand（双臂抬成 T 姿态），用 `8` 放低到脚刚着地，按 `START` 开始跟踪，随后按 `9` 撤掉吊带；`SELECT` 回 FixStand。
+
+## 7. 真机候选舞蹈（2026-12-13 EST 追加）
+
+为第一次真机全身跟踪测试追加了两条舞蹈。筛选条件是：活动范围不超过直径约 1.5 m（实验室空间小），
+允许抬腿和小跳，不触地、不大幅弯腰。筛选数据和预览视频见
+`humanoid-trampoline/doc/r1_hw_dance_candidate_selection_zh.md` 第 6 节。
+
+| 配置 | 片段长度 | 动作 | 活动范围 |
+| --- | --- | --- | --- |
+| `config_dance1_subject2.yaml`（A） | 前 25 s | 大幅摆臂、高抬腿（脚抬约 26 cm）、连续转身，不跳 | 0.93 × 1.02 m |
+| `config_dance2_subject3.yaml`（B） | 前 65 s | 前 30 s 平缓热身，30–65 s 约 36 次低幅小跳加转身 | 0.84 × 1.35 m |
+
+- 两条都从片段第 0 帧（T 姿态）起步，沿用其余配置的 T 姿态 FixStand。首帧与 FixStand 的关节差：
+  A 腿 0.24 rad、臂 0.21 rad；B 腿 0.26 rad、臂 0.16 rad。都在原 8 条的范围内（腿 0.12–0.50、臂 0.08–0.35 rad）。
+- 导出方式：`export_r1_supermimic_deploy_bundle.py --append True --clips "('dance1_subject2:25', 'dance2_subject3:65')"`。
+  只追加动作文件，ONNX、原 8 条动作和一致性结果都没动，`manifest.json` 已更新文件 SHA256。
+- 片段播完后，参考会停在最后一帧，这种状态训练时没见过。真机上要在片段结束前按 `SELECT` 回 FixStand。
+- B 在约 0–30 s 的热身段里有一次疑似"脚浮空"的重定向瑕疵（离地 0.40 s，但骨盆只起伏 9 cm）。
+  sim2sim 和真机上要留意那一刻的落脚。
+
+自动 sim2sim（两条片段长度不同，所以分两次运行，`--duration` 设成片段长度）：
+
+```bash
+python3 src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/eval/eval_r1_tracking_sim2sim.py \
+  --output results/r1/supermimic_flat_lafan40_s42_step100k_hwdance_A_<日期> --clips dance1_subject2 --duration 25
+python3 src/legged_rl_deploy/policies/r1/mimic/supermimic/r1_flat_lafan40_s42_step100k/eval/eval_r1_tracking_sim2sim.py \
+  --output results/r1/supermimic_flat_lafan40_s42_step100k_hwdance_B_<日期> --clips dance2_subject3 --duration 65
+```
+
+手动可视化同第 6 节，把配置换成 `config_dance1_subject2.yaml` 或 `config_dance2_subject3.yaml` 即可。

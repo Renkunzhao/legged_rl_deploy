@@ -8,7 +8,7 @@
   "task_id": "SuperMimic-GenCoord-R1-Flat",
   "run_name": "r1_flat_gencoord_lafan40_g2r_s42_h202",
   "motion_dir": "/mnt/data/datasets_nosync/processed/r1_lafan1_v1/g1_to_r1",
-  "segment_s": 60.0,
+  "segment_s": "per clip, see motions[*].duration_s",
   "goal_window": {
     "frames": 10,
     "stride": 5
@@ -110,10 +110,24 @@
       "frames": 3000,
       "duration_s": 60.0,
       "source_frames": 8411
+    },
+    "dance1_subject2": {
+      "file": "motions/dance1_subject2.npz",
+      "frames": 1250,
+      "duration_s": 25.0,
+      "source_frames": 6574
+    },
+    "dance2_subject3": {
+      "file": "motions/dance2_subject3.npz",
+      "frames": 3250,
+      "duration_s": 65.0,
+      "source_frames": 11284
     }
   },
   "sha256": {
     "models/r1_supermimic_motion_actor.onnx": "a40f5f9e8ab73f8d50c9edbdd4ea60d8fb47136d3071b9e01743a5bf64a884d5",
+    "motions/dance1_subject2.npz": "63bf33d7f39c118da9455ad0b66762b32be31b9cfa7583c8269ad199c664adca",
+    "motions/dance2_subject3.npz": "55589ec7acbfd3c1797b7270864afde9d442e876daf86aa85ebdd6c3667b6d58",
     "motions/dance2_subject4.npz": "3ddb38ef40af6b0c09ad9955bf7b2a83ec1df8d4df79351c9ab80d37737272c8",
     "motions/fallAndGetUp1_subject1.npz": "347d74bc4d7f2b11f61fdc9f914330f8afa16ba723148d11f6e021ce9bedfb9b",
     "motions/fight1_subject2.npz": "a4994b9bbc5a8cb01f8da9163003b22b48c624c89e79e9c4935f172410ab2fcf",
@@ -122,6 +136,6 @@
     "motions/run1_subject2.npz": "74576ed27fbf0d390b88a84febafd6b028c5e6735f7b18f04fee66b879d4b9c9",
     "motions/sprint1_subject2.npz": "9526a6774e63376e20e6a7f480d618eec7b0b88645aa49d80af59edd1f433653",
     "motions/walk1_subject1.npz": "c90b4f75ad32343cc821d5634e596a9568a4cb94cda24b617388751f095b59a6",
-    "parity/mimic_window_fixture.npz": "b7b39a86004b788d6613dbf850f2b6012ad07a76406e06d973e1dcb7ad8b5ddf"
+    "parity/mimic_window_fixture.npz": "4412efeb48903a008d8560c9fc79defde389e61a8397e51f9c8395fe27099115"
   }
 }
