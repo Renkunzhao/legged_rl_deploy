@@ -1,0 +1,9 @@
+# G1 walking comparison overlay (flat ground or 85-node V2 trampoline).
+# Hoist on torso_link, anchor (0, 0, 3) m, k = 200 N/m. reset_length 0.62 m holds ~90% of the
+# 35.1 kg G1 at FixStand height (torso ~0.83 m); /start_episode ramps it to zero over 0.5 s.
+# Both values are 建议值，未经用户确认; they only affect the hoist, not robot/contact physics.
+episode_services: true
+episode_timeout_s: 300.0
+elastic_band:
+  reset_length: 0.62
+  release_s: 0.5
