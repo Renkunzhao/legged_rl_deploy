@@ -30,6 +30,11 @@ public:
     float time_start = 0.0f;
     float time_end = -1.0f;
     bool hardware_order = true;
+    // Reference/real anchor body orientation frame:
+    //   "auto"   — legacy default (torso_link on 29-DOF G1, base/pelvis IMU elsewhere)
+    //   "pelvis" — use base/pelvis IMU and reference root quaternion directly (G1 SuperMimic)
+    //   "torso"  — reconstruct torso_link from pelvis IMU + waist joints
+    std::string anchor = "auto";
     std::vector<std::string> terms = {
         "joint_pos", "joint_vel", "motion_anchor_ori_b"};
     // Future reference window: frames t, t+stride, ..., t+(window_frames-1)*stride,

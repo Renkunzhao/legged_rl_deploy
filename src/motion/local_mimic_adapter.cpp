@@ -44,6 +44,10 @@ LocalMimicAdapter::LocalMimicAdapter(Config cfg, const LeggedModel& robot_model,
   if (cfg_.window_frames == 0 || cfg_.window_stride == 0) {
     throw std::runtime_error("[LocalMimicAdapter] window frames/stride must be positive");
   }
+  if (cfg_.anchor != "auto" && cfg_.anchor != "pelvis" && cfg_.anchor != "torso") {
+    throw std::runtime_error("[LocalMimicAdapter] Unsupported anchor '" + cfg_.anchor +
+                             "' (expected 'auto', 'pelvis', or 'torso')");
+  }
 
   if (endsWith(cfg_.file, ".csv")) {
     loadDataFromCsv(cfg_.file);
@@ -313,9 +317,13 @@ Eigen::Quaternionf LocalMimicAdapter::rootQuaternion() const {
 
 Eigen::Quaternionf LocalMimicAdapter::anchorQuaternion(
     const Eigen::Quaternionf& imu_quat_w, const Eigen::VectorXf& joint_pos) const {
-  // Go2 reports trunk orientation directly in the IMU/base quaternion.
-  // G1 reports pelvis IMU orientation, so keep the existing waist compensation there.
-  if (!usesG1TorsoAnchor(robot_model_)) {
+  // Go2 and R1 report trunk/pelvis orientation directly in the IMU/base quaternion.
+  // On G1, legacy single-frame trackers ("auto" / "torso") reconstruct torso_link from
+  // pelvis IMU + waist joints, whereas SuperMimic-GenCoord-G1 ("pelvis") uses pelvis directly.
+  if (cfg_.anchor == "pelvis") {
+    return imu_quat_w;
+  }
+  if (cfg_.anchor == "auto" && !usesG1TorsoAnchor(robot_model_)) {
     return imu_quat_w;
   }
 

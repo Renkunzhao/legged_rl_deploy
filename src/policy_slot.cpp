@@ -503,6 +503,7 @@ void PolicySlot::initMimicSource() {
     cfg.time_start = local["time_start"].as<float>(0.0f);
     cfg.time_end = local["time_end"].as<float>(-1.0f);
     cfg.hardware_order = local["hardware_order"].as<bool>(true);
+    cfg.anchor = mimic_params_["anchor"].as<std::string>("auto");
     cfg.terms = loadMimicTerms(mimic_params_);
     std::tie(cfg.window_frames, cfg.window_stride) = loadMimicWindow(mimic_params_);
 
