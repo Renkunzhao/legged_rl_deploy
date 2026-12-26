@@ -48,7 +48,7 @@ POLICIES = {
     "flat": ("src/legged_rl_deploy/policies/g1/velocity/unitree_rl_mjlab/config.yaml", (1.0, 1.0, 1.0)),
     "tramp": ("src/legged_rl_deploy/policies/g1/velocity/trampoline_v2_h5/config.yaml", (0.6, 0.3, 0.6)),
 }
-SURFACES = {"flat": "scene_29dof.xml", "tramp": "scene_29dof_trampoline.xml"}
+SURFACES = ("flat", "tramp")
 # (t0, t1, vx, vy, wz, label) relative to policy START; all inside both policies' ranges.
 SCRIPT = [
     # Physical commands; each policy's own deploy clip limits them (trampoline policy:
@@ -261,7 +261,7 @@ def main():
             tag = f"{pol}_policy_on_{surf}"
             video = args.output / f"{tag}.raw.mp4"
             sim = spawn(["ros2", "run", "unitree_mujoco", "unitree_mujoco", "--config",
-                         str(WORKSPACE / args.sim_config), "-s", SURFACES[surf], "--eval", args.sim_eval,
+                         str(WORKSPACE / args.sim_config), *(["--bed", "ground"] if surf == "flat" else []), "--eval", args.sim_eval,
                          "--no-viewer", "--no-joystick", "--record-video", str(video)],
                         args.output / f"{tag}.sim.log")
             deploy = spawn(["ros2", "run", "legged_rl_deploy", "legged_rl_deploy_node", "lo", cfg,
