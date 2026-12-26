@@ -1,0 +1,215 @@
+# =============================================================================
+# G1 29-DOF SuperMimic Hardware Dance Multi-Policy Config (Single Inline YAML)
+# =============================================================================
+# Default entry (START from FixStand): 'velocity' (standing / joystick walking).
+# Dance triggers from 'velocity':
+#   - R1 + A -> lafan_dance1_25s  (LAFAN upstream actor, dance1_subject2 25 s)
+#   - R1 + B -> lafan_dance2_65s  (LAFAN upstream actor, dance2_subject3 65 s)
+#   - L1 + A -> bones_dance1_25s  (BONES upstream actor, dance1_subject2 25 s)
+#   - L1 + B -> bones_dance2_65s  (BONES upstream actor, dance2_subject3 65 s)
+# Return from any dance to 'velocity' standing balance:
+#   - R2 + A  or  start
+# Emergency / low-level transitions (handled by unitree_lowlevel):
+#   - SELECT -> FixStand  |  L2 + B -> Damping soft e-stop
+# =============================================================================
+
+llc_config_file: src/unitree_lowlevel/config/g1.yaml
+
+# 200 Hz low-level loop; policy_dt = 0.02 s (50 Hz, decimation = 4, matching training)
+ll_dt: 0.005
+
+clip_final_tau: false
+
+fsm:
+  default: velocity
+
+  policies:
+    # ---- Default closed-loop standing / walking controller ----
+    velocity:
+      config: src/legged_rl_deploy/policies/g1/velocity/unitree_rl_mjlab/config.yaml
+      transitions:
+        lafan_dance1_25s: R1 + A
+        lafan_dance2_65s: R1 + B
+        bones_dance1_25s: L1 + A
+        bones_dance2_65s: L1 + B
+
+    # ---- 1. LAFAN upstream policy: dance1_subject2 (first 25 s) ----
+    lafan_dance1_25s:
+      policy:
+        backend: ort
+        model_path: &lafan_up_model src/legged_rl_deploy/policies/g1/mimic/supermimic/models/g1_supermimic_lafan_up.onnx
+        # obs = 930 term-major 10-frame proprio history + 640 goal window (10 strided frames x [q(29), dq(29)] + 10 x pelvis rot6d(6))
+        input_dim: 1570
+        output_dim: 29
+        policy_dt: 0.02
+
+        joint_ids_map: &sm_joint_ids_map [
+          0, 1, 2, 3, 4, 5,
+          6, 7, 8, 9, 10, 11,
+          12, 13, 14,
+          15, 16, 17, 18, 19, 20, 21,
+          22, 23, 24, 25, 26, 27, 28
+        ]
+
+        stiffness: &sm_stiffness [
+          40.17923863450712, 99.09842777666111, 40.17923863450712, 99.09842777666111, 28.50124619574858, 28.50124619574858,
+          40.17923863450712, 99.09842777666111, 40.17923863450712, 99.09842777666111, 28.50124619574858, 28.50124619574858,
+          40.17923863450712, 28.50124619574858, 28.50124619574858,
+          14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 16.77832748089279, 16.77832748089279,
+          14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 16.77832748089279, 16.77832748089279
+        ]
+        damping: &sm_damping [
+          2.557889775413375, 6.308801853496639, 2.557889775413375, 6.308801853496639, 1.814445686584846, 1.814445686584846,
+          2.557889775413375, 6.308801853496639, 2.557889775413375, 6.308801853496639, 1.814445686584846, 1.814445686584846,
+          2.557889775413375, 1.814445686584846, 1.814445686584846,
+          0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 1.06814150219, 1.06814150219,
+          0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 1.06814150219, 1.06814150219
+        ]
+
+        commands: &sm_commands {}
+
+        actions: &sm_actions
+          JointPositionAction:
+            process_order: [scale, offset]
+            scale: [
+              0.5475464463233948, 0.3506614565849304, 0.5475464463233948, 0.3506614565849304, 0.4385773241519928, 0.4385773241519928,
+              0.5475464463233948, 0.3506614565849304, 0.5475464463233948, 0.3506614565849304, 0.4385773241519928, 0.4385773241519928,
+              0.5475464463233948, 0.4385773241519928, 0.4385773241519928,
+              0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.07450087368488312, 0.07450087368488312,
+              0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.07450087368488312, 0.07450087368488312
+            ]
+            # KNEES_BENT_KEYFRAME (SuperMimic-GenCoord-G1 default_joint_pos)
+            offset: [
+              -0.312, 0.0, 0.0, 0.669, -0.363, 0.0,
+              -0.312, 0.0, 0.0, 0.669, -0.363, 0.0,
+               0.0,   0.0, 0.0,
+               0.2,   0.2, 0.0, 0.6,   0.0,    0.0, 0.0,
+               0.2,  -0.2, 0.0, 0.6,   0.0,    0.0, 0.0
+            ]
+
+        observations:
+          terms:
+            projected_gravity: &sm_obs_pg
+              length: 10
+            base_ang_vel_B: &sm_obs_angvel
+              length: 10
+            joint_pos: &sm_obs_jpos
+              length: 10
+              process_order: [offset]
+              offset: [
+                 0.312, 0.0, 0.0, -0.669, 0.363, 0.0,
+                 0.312, 0.0, 0.0, -0.669, 0.363, 0.0,
+                 0.0,   0.0, 0.0,
+                -0.2,  -0.2, 0.0, -0.6,   0.0,   0.0, 0.0,
+                -0.2,   0.2, 0.0, -0.6,   0.0,   0.0, 0.0
+              ]
+            joint_vel: &sm_obs_jvel
+              length: 10
+            last_action: &sm_obs_last_act
+              length: 10
+            mimic:
+              length: 1
+              params:
+                source: local
+                anchor: pelvis
+                terms: &sm_mimic_terms [joint_pos, joint_vel, motion_anchor_ori_b]
+                window: &sm_mimic_window {frames: 10, stride: 5}
+                local: &dance1_local
+                  file: src/legged_rl_deploy/policies/g1/mimic/supermimic/motions/dance1_subject2.npz
+                  fps: 50
+                  hardware_order: false
+      transitions: &back_to_velocity
+        velocity: R2 + A
+
+    # ---- 2. LAFAN upstream policy: dance2_subject3 (first 65 s) ----
+    lafan_dance2_65s:
+      policy:
+        backend: ort
+        model_path: *lafan_up_model
+        input_dim: 1570
+        output_dim: 29
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                anchor: pelvis
+                terms: *sm_mimic_terms
+                window: *sm_mimic_window
+                local: &dance2_local
+                  file: src/legged_rl_deploy/policies/g1/mimic/supermimic/motions/dance2_subject3.npz
+                  fps: 50
+                  hardware_order: false
+      transitions: *back_to_velocity
+
+    # ---- 3. BONES upstream policy (zero-shot): dance1_subject2 (first 25 s) ----
+    bones_dance1_25s:
+      policy:
+        backend: ort
+        model_path: &bones_up_model src/legged_rl_deploy/policies/g1/mimic/supermimic/models/g1_supermimic_bones_up.onnx
+        input_dim: 1570
+        output_dim: 29
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                anchor: pelvis
+                terms: *sm_mimic_terms
+                window: *sm_mimic_window
+                local: *dance1_local
+      transitions: *back_to_velocity
+
+    # ---- 4. BONES upstream policy (zero-shot): dance2_subject3 (first 65 s) ----
+    bones_dance2_65s:
+      policy:
+        backend: ort
+        model_path: *bones_up_model
+        input_dim: 1570
+        output_dim: 29
+        policy_dt: 0.02
+        joint_ids_map: *sm_joint_ids_map
+        stiffness: *sm_stiffness
+        damping: *sm_damping
+        commands: *sm_commands
+        actions: *sm_actions
+        observations:
+          terms:
+            projected_gravity: *sm_obs_pg
+            base_ang_vel_B: *sm_obs_angvel
+            joint_pos: *sm_obs_jpos
+            joint_vel: *sm_obs_jvel
+            last_action: *sm_obs_last_act
+            mimic:
+              length: 1
+              params:
+                source: local
+                anchor: pelvis
+                terms: *sm_mimic_terms
+                window: *sm_mimic_window
+                local: *dance2_local
+      transitions: *back_to_velocity
