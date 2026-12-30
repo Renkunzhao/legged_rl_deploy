@@ -15,8 +15,19 @@
 
 | 动作文件 | 来源 |
 |---|---|
-| `dance1_subject2`（25 s）、`dance2_subject3`（65 s） | [LAFAN1 的 G1 重定向数据](https://huggingface.co/datasets/lvhaidong/LAFAN1_Retargeting_Dataset)，取开头一段 |
-| `flip_360_*`，5 段 | [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed)，后空翻和单膝落地 |
+| `dance1_subject2`（25 s）、`dance2_subject3`（65 s） | [LAFAN1 的 G1 重定向数据](https://huggingface.co/datasets/lvhaidong/LAFAN1_Retargeting_Dataset)，取开头一段。LAFAN1 的许可是 CC BY-NC-ND 4.0 |
+| `flip_360_*`，5 段 | [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed)，后空翻和单膝落地。**许可不允许转发，文件不在仓库里**，要自己准备 |
+
+## 准备空翻动作
+
+`multi-policies-flips.yaml` 要用到这些动作。先在 BONES-SEED 的页面同意协议并下载，再把下面的 CSV 转成同名的 `.npz`，放进 `motions/`：
+
+| 动作 | 数据集里的文件 |
+|---|---|
+| `flip_360_001__A415`、`flip_360_011__A416` | `g1/csv/230531/<动作>.csv` |
+| `flip_360_hero_landing_001__A304`、`_002__A304`、`_003__A304` | `g1/csv/230324/<动作>.csv` |
+
+格式和 `motions/dance1_subject2.npz` 一样：50 Hz，包含 `fps`、`joint_pos`、`joint_vel`、`body_pos_w` 和 `body_quat_w`，后两项只有骨盆。
 
 ## 仿真运行
 

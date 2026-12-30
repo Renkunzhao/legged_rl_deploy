@@ -15,7 +15,7 @@ SHA256、一致性校验结果见 [manifest.json](manifest.json)。
 | 文件 | 作用 |
 | --- | --- |
 | `models/r1_supermimic_motion_actor.onnx` | 精简策略：`obs[1,1320] -> actions[1,24]`，不内嵌动作库（训练侧 `policy_motion.onnx` 内嵌了 44 万帧，44 MB） |
-| `motions/<clip>.npz` | 10 条 LAFAN1（G1→R1 通道）片段的开头一段，训练关节顺序、50 Hz，只保留骨盆位姿。原 8 条各取前 60 s；2026-12-13 追加的真机候选 `dance1_subject2` 取前 25 s、`dance2_subject3` 取前 65 s（见第 7 节） |
+| `motions/<clip>.npz` | 10 条 [LAFAN1](https://github.com/ubisoft/ubisoft-laforge-animation-dataset)（许可 CC BY-NC-ND 4.0；G1→R1 通道）片段的开头一段，训练关节顺序、50 Hz，只保留骨盆位姿。原 8 条各取前 60 s；2026-12-13 追加的真机候选 `dance1_subject2` 取前 25 s、`dance2_subject3` 取前 65 s（见第 7 节） |
 | `config_<clip>.yaml` | 每条片段一个单策略部署配置（FixStand 覆盖为 T 姿态，见下） |
 | `parity/mimic_window_fixture.npz` | 用训练侧目标函数算出的"部署语义"目标窗口，供 C++ `mimic_window_check` 比对 |
 | `eval/eval_r1_tracking_sim2sim.py` | 自动 C++ sim2sim 评测器 |
