@@ -1,0 +1,24 @@
+# Depth only: on the G1, color and depth stop each other's streams.
+# 640 x 480 at 60 Hz, reduced to 320 x 240 as the policy expects.
+/camera/camera:
+  ros__parameters:
+    initial_reset: false
+    enable_color: false
+    enable_depth: true
+    enable_infra1: false
+    enable_infra2: false
+    enable_gyro: false
+    enable_accel: false
+    align_depth.enable: false
+    depth_module.profile: "640x480x60"
+    depth_module.global_time_enabled: true
+    # Auto exposure adapts to the dark floor and overexposes the white beam, whose middle then
+    # has no depth or that of the floor. 1 to 4 ms were fine in the lab (28 December 2026).
+    depth_module.enable_auto_exposure: false
+    depth_module.exposure: 2000
+    depth_module.gain: 16
+    decimation_filter.enable: true
+    decimation_filter.filter_magnitude: 2
+    spatial_filter.enable: false
+    temporal_filter.enable: false
+    hole_filling_filter.enable: false
